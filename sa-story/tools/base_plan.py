@@ -12,7 +12,7 @@ ID = {'vgnpolicebuild2': 7009, 'des_stmedicentre_': 16564, 'cunts_ammun': 18552,
       'tall_fence': 974, 'parkbench1': 1280, 'parktable1': 1281, 'grill': 914, 'satdishsml': 1596, 'ap_radar1_01': 1682,
       'cxrf_watertwr': 3286, 'cxrf_oiltank': 3287, 'generator_big': 934, 'kmilitary_crate': 2977, 'crates': 18257,
       'cj_flame_drum': 918, 'cj_dumpster': 1345, 'cj_skip_rubbish': 1358, 'sfx_flag02': 3807, 'vegasflag1': 7090, 'ct_table': 3041,
-      'trafficcone': 1238, 'lhouse_barrier2': 994, 'lhouse_barrier3': 997, 'a51_ventcoverb': 3117, 'police_cell_bed': 2603, 'police_cell_toilet': 2602}
+      'trafficcone': 1238, 'lhouse_barrier2': 994, 'lhouse_barrier3': 997, 'a51_ventcoverb': 3117, 'police_cell_bed': 2603, 'police_cell_toilet': 2602, 'sw_copshop': 12855, 'cn2_polis': 16563}
 pieces = []   # dict(model, name, x, y, z, h, look, what, color)
 def W(u, v): return CX - u, CY - v
 def put(name, u, v, h=0.0, dz=0.0, look=-1, what='', color=(150, 160, 175)):
@@ -49,62 +49,37 @@ put('dockbarr1_la', 77, 6, 90, what='блок: тупик дороги на мо
 put('dockbarr1_la', -76, 57, 0, what='блок: тупик восточной петли', color=(200, 190, 90))
 P['Gate'] = (0, 60)
 
-# ---------------- штаб: здание полиции (vgnpolicebuild2), вход на юг, задний корпус — к северному забору ----------------
-hq = dict(x=CX + 2.25, y=-2377.3, h=0.0)
-put_origin('vgnpolicebuild2', hq['x'], hq['y'], KZ + 14.03, 0, what='штаб', color=(196, 170, 130))
-ROOF = 27.96                                            # крыша башни над полом
+# ---------------- штаб: полицейский участок Диллимора (sw_copshop) ----------------
+# Здание полиции Лас-Вентураса (v2) в игре не рисовалось (видно было только колонны и кирпич) — заменено.
+# Участок Диллимора: модель из деревни (такие у игрока рисуются), главный корпус 22 × 23 м, крыша плоская на 9,5 м
+# с бортиком 0,74 м по всему краю (он и есть перила). Вход — на юг, во двор. Модель включает свою стоянку.
+hq = dict(h=-90.0)
+put('sw_copshop', -4, -37, -90, dz=6.18 - 7.7 + 7.7, what='штаб', color=(196, 170, 130))   # низ коллизии −7.7; пол корпуса −6.18
 hqp = pieces[-1]
+hqp['z'] = KZ + 6.18                                     # пол главного корпуса — на пол базы (стоянка модели местами ±0,5 м)
+ROOF = 6.18 + 3.31                                       # крыша корпуса над полом базы (9,49)
+PARAPET = 6.18 + 4.07                                    # верх бортика (10,25)
 P['Hq'] = local(hqp, 0, 0)
-P['Pad'] = local(hqp, -16, 10); P['Heli2'] = local(hqp, 10, 10)
-for key in ('Pad', 'Heli2'):
-    u, v = P[key]; put('helipad' if key == 'Pad' else 'helipad01', u, v, 0, dz=ROOF + 0.04, what='вертолётная площадка', color=(230, 230, 120))
-P['Frank'] = local(hqp, 8, -17)                         # на площади перед крыльцом штаба (крыльцо поднято на 4 м, к нему пандус)
-# ЛИФТ: настоящая платформа (металлическая крышка с Зоны 51, 5,6 × 5,6 м) у западной стены башни — стена там идёт
-# от крыши прямо до земли, до медцентра 9 м свободно. Платформа ездит между землёй и крышей (base.cpp, LiftFrame).
-LIFT_LX, LIFT_LY = -33.07 - 2.85, 9.9
+P['Pad'] = local(hqp, -7, 2)                             # площадка на крыше (свободно x −15…4.5, y −5…15.5; вентиляция у x −3…1, y 9…13)
+u, v = P['Pad']; put('helipad', u, v, 0, dz=ROOF + 0.04, what='вертолётная площадка', color=(230, 230, 120))
+P['Heli2'] = (60, 4)                                     # второй «Маврик» — на площадке во дворе
+put('helipad01', 60, 4, 0, dz=0.03, what='вертолётная площадка (двор)', color=(230, 230, 120))
+P['Frank'] = local(hqp, 9.5, 5)                          # у входа, во дворе перед крыльцом
+# ЛИФТ: у задней (северной) стены корпуса — она идёт от крыши прямо до земли; платформа наверху — вровень с бортиком
+LIFT_LX, LIFT_LY = -16.13 - 2.85, 5.0
 P['Lift'] = local(hqp, LIFT_LX, LIFT_LY)
 P['RoofLift'] = P['Lift']
-# ограждение по краю крыши башни (перила маяка, 1 м): край по коллизии здания — x −33.07…28.56, y −1.76/−4.73…21.58;
-# разрыв на западной стороне — выход на лифт
-RAIL_Z = KZ + 14.03 + 13.93 + 0.1
-def rail(x0, y0, x1, y1, gap=None):
-    L = math.hypot(x1 - x0, y1 - y0); h = math.degrees(math.atan2(y1 - y0, x1 - x0)); ux, uy = (x1 - x0) / L, (y1 - y0) / L
-    t = 0.0
-    while t < L - 0.3:
-        seg = 6.29 if L - t > 4.0 else 3.25
-        name = 'lhouse_barrier2' if seg > 4 else 'lhouse_barrier3'
-        a, b = t, min(t + seg, L)
-        if gap and not (b <= gap[0] or a >= gap[1]):
-            if a < gap[0] - 0.5: seg = gap[0] - a; name = 'lhouse_barrier3' if seg < 4 else 'lhouse_barrier2'
-            else: t = gap[1]; continue
-            if seg < 1.0: t = gap[1]; continue
-        lx, ly = x0 + ux * t, y0 + uy * t
-        gx, gy = hq['x'] + lx, hq['y'] + ly
-        put_origin(name, gx, gy, RAIL_Z, h, what='ограждение крыши', color=(210, 200, 120))
-        t += min(seg, 6.29)
-        if gap and t > gap[0] - 0.01 and t < gap[1]: t = gap[1]
-i = 0.25
-rail(-33.07 + i, 21.58 - i, 28.56 - i, 21.58 - i)                 # север
-rail(28.56 - i, 21.58 - i, 28.56 - i, -4.73 + i)                  # восток
-rail(28.56 - i, -4.73 + i, -2.71 + i, -4.73 + i)                  # юг (восточная часть)
-rail(-2.71 + i, -4.73 + i, -2.71 + i, -1.76 + i)                  # уступ
-rail(-2.71 + i, -1.76 + i, -33.07 + i, -1.76 + i)                 # юг (западная часть)
-rail(-33.07 + i, -1.76 + i, -33.07 + i, 21.58 - i, gap=(LIFT_LY + 1.76 - i - 3.0, LIFT_LY + 1.76 - i + 3.0))   # запад, разрыв у лифта
-LIFT_GATE = (hq['x'] - 33.07 + i, hq['y'] + LIFT_LY - 3.21, RAIL_Z, 90.0)       # перила-барьер поперёк проёма (6,4 м)
-u, v = local(hqp, 24, 16); put('satdishsml', u, v, 200, dz=ROOF, what='антенна на крыше', color=(210, 210, 215))
-for lx in (-24, -10):                                   # флаги на фасаде (настенная модель — на стене, как задумано)
-    u, v = local(hqp, lx, -2.1); x, y = W(u, v); put_origin('vegasflag1', x, y, KZ + 10.0, -90, what='флаг на фасаде штаба', color=(200, 60, 60))
+LIFT_GATE = None                                         # бортик крыши сам держит — барьер не нужен
+u, v = local(hqp, -13, 13); put('satdishsml', u, v, 200, dz=ROOF, what='антенна на крыше', color=(210, 210, 215))
 
-# ---------------- северо-запад: медцентр, скорая, радар, водонапорка ----------------
+# ---------------- северо-запад: медцентр, скорая ----------------
 put('des_stmedicentre_', 57, -30, 180, what='медпункт (медцентр)', color=(215, 215, 225))
 P['Med'] = (57, -10)                                    # метка перед фасадом
-put('ap_radar1_01', 45, -53.5, 0, what='радар', color=(180, 185, 190))
-put('cxrf_watertwr', 34.5, -50, 0, what='водонапорная башня', color=(150, 120, 100))
 
-# ---------------- северо-восток: два ангара (служебный и личный гараж), стоянка, заправка ----------------
-put('mil_hangar1_', -46, -34, 0, what='служебный ангар', color=(140, 160, 130))
-put('mil_hangar1_', -68, -34, 0, what='личный гараж (ангар)', color=(140, 160, 130))
-P['OwnGarage'] = (-68, -14)                             # метка «на машине» перед воротами ангара
+# ---------------- восток: служебный ангар у штаба, личный гараж — у городка ----------------
+put('mil_hangar1_', -53, -34, 0, what='служебный ангар', color=(140, 160, 130))
+put('mil_hangar1_', -66, 35, 180, what='личный гараж (ангар)', color=(140, 160, 130))
+P['OwnGarage'] = (-66, 15)                              # метка «на машине» перед воротами ангара
 P['Fleet'] = (-36, -8)                                  # первая из 6 служебных машин, шаг 4 м на восток
 P['Park'] = (-76, -6)                                   # свои машины со склада
 put('cxrf_oiltank', -51, 54, 90, what='топливная цистерна', color=(160, 160, 165))
@@ -120,14 +95,11 @@ P['RangeStand'] = (44, 34.5); P['RangeTargets'] = (70, 34.5)
 for i in range(4): put('target_frame', 70, 30 + i * 3.0, 90, what='мишень', color=(220, 220, 220))
 put('ct_table', 45.5, 34.5, 90, what='стойка тира', color=(140, 110, 80))
 for i in range(3): put('kmb_container_red', 75.5, 27.2 + i * 7.3, 0, what='пулеулавливатель (контейнеры)', color=(150, 70, 60))
-cu, cv, hh = 30.0, 50.0, 6.7
-P['Cell'] = (cu, cv); P['CellDrop'] = (cu - 9.0, cv)
-for s in (-1, 1):
-    put('tall_fence', cu - 3.35, cv + s * hh, 0, what='решётка камеры', color=(110, 110, 120)); put('tall_fence', cu + 3.35, cv + s * hh, 0, what='решётка камеры', color=(110, 110, 120))
-    put('tall_fence', cu + s * hh, cv + 3.35, 90, what='решётка камеры', color=(110, 110, 120))
-    if s > 0: put('tall_fence', cu + s * hh, cv - 3.35, 90, what='решётка камеры', color=(110, 110, 120))
-x, y = W(cu + 4.0, cv + 4.0); put_origin('police_cell_bed', x, y, KZ + 0.05, 0, what='нары')
-x, y = W(cu + 4.5, cv - 4.5); put_origin('police_cell_toilet', x, y, KZ + 0.05, 0, what='унитаз')
+# КАМЕРА: вместо клетки из сетки — участок Форт-Карсона (cn2_polis, 26 × 16 м), вход смотрит на центральный проезд
+put('cn2_polis', 31, 51, 0, what='камера (КПЗ)', color=(170, 150, 130))
+cellp = pieces[-1]
+P['Cell'] = local(cellp, 0, 0)
+P['CellDrop'] = local(cellp, 15.5, 0)                   # у дверей (сторона +x модели — к проезду)
 
 # ---------------- юго-восток: жилой городок (бытовки), зона отдыха ----------------
 C = (200, 205, 195)
@@ -143,13 +115,13 @@ put('grill', -36, 38.5, 0, what='мангал')
 T = (190, 80, 70)
 for tu, tv in ((73, -54), (-73, -55.5), (73, 54), (-66, 55)): put('a51_spottower', tu, tv, 0, what='вышка', color=T)
 P['Towers'] = [(73, -54), (-73, -55.5), (73, 54), (-66, 55)]
-for lu, lv in ((21, 56.5), (-8.6, 56.5), (40, 17), (-42, 17), (34, -2), (-36, 2), (41, -9), (-62, -8), (-28, 35), (48, 44)):
+for lu, lv in ((14, 47), (-8.6, 56.5), (40, 17), (-42, 17), (34, -2), (-36, 2), (41, -9), (-62, -8), (-28, 35), (48, 44)):
     put('ws_floodlight', lu, lv, 0, what='прожектор', color=(235, 225, 150))
 
 # ---------------- вид «Обычная» (0) и «Готэм» (1) ----------------
 put('sfx_flag02', -9.5, 58.5, 0, dz=3.0, look=0, what='флажок у КПП'); put('sfx_flag02', 9.5, 58.5, 0, dz=3.0, look=0, what='флажок у КПП')
-for du, dv in ((-9, 41), (18, 14), (-62, 4), (52, 8), (-58, 30), (60, 46)): put('cj_flame_drum', du, dv, 0, look=1, what='бочка с огнём', color=(230, 120, 40))
-put('cj_skip_rubbish', 40, 56, 0, look=1, what='мусорный контейнер'); put('cj_dumpster', -62, 40, 90, look=1, what='мусорка')
+for du, dv in ((-9, 41), (18, 14), (-62, 4), (52, 8), (-50, 35), (60, 46)): put('cj_flame_drum', du, dv, 0, look=1, what='бочка с огнём', color=(230, 120, 40))
+put('cj_skip_rubbish', 52, 56, 0, look=1, what='мусорный контейнер'); put('cj_dumpster', -30, 56, 90, look=1, what='мусорка')
 put('cj_dumpster', 35, -16, 0, look=1, what='мусорка')
 
 # ---------------- люди, маршрут, машины ----------------
@@ -192,9 +164,9 @@ def header(path):
     o.append('    constexpr float kRangeV = %.2ff;' % P['RangeStand'][1])
     o.append('    // лифт: платформа a51_ventcoverb (3117), низ коллизии −0.12, верх +0.13; начало модели — в центре')
     o.append('    constexpr int kLiftModel = 3117;')
-    o.append('    constexpr int kLiftGateModel = 994;                                         // барьер в проёме перил (закрыт, пока лифта нет наверху)')
-    o.append('    constexpr float kLiftGateX = %.3ff, kLiftGateY = %.3ff, kLiftGateZ = %.3ff, kLiftGateH = %.1ff;' % LIFT_GATE)
-    o.append('    constexpr float kLiftLowZ = kZ + 0.12f, kLiftHighZ = kZ + %.2ff;          // начало платформы внизу и наверху' % (ROOF - 0.13))
+    o.append('    constexpr int kLiftGateModel = %d;' % (994 if LIFT_GATE else 0) + '                                         // барьер в проёме перил (закрыт, пока лифта нет наверху)')
+    o.append('    constexpr float kLiftGateX = %.3ff, kLiftGateY = %.3ff, kLiftGateZ = %.3ff, kLiftGateH = %.1ff;' % (LIFT_GATE or (0, 0, 0, 0)))
+    o.append('    constexpr float kLiftLowZ = kZ + 0.12f, kLiftHighZ = kZ + %.2ff;          // начало платформы внизу и наверху' % (PARAPET - 0.13))
     o.append('    struct Pt { float u, v; };')
     o.append('    constexpr Pt kTowers[] = { %s };' % ', '.join('{ %.1ff, %.1ff }' % t for t in P['Towers']))
     o.append('    constexpr Pt kRoute[] = { %s };' % ', '.join('{ %.1ff, %.1ff }' % t for t in ROUTE))
@@ -226,11 +198,13 @@ def render(folder, look=1):
     labels = []; seen = set()
     for p in pieces:
         if p['look'] >= 0 and p['look'] != look: continue
-        t = R.place(R.tris_of(p['name']), p['x'], p['y'], p['z'], p['h'])
+        import dff
+        vis = dff.tris(p['name'])                                          # видимая модель (как в игре); нет — коллизия
+        t = R.place(vis if len(vis) else R.tris_of(p['name']), p['x'], p['y'], p['z'], p['h'])
         items.append((t, p['color']))
         key = p['what']
         big = ('штаб', 'медпункт (медцентр)', 'оружейная («Аммунация»)', 'служебный ангар', 'личный гараж (ангар)', 'диспетчерская КПП', 'домик охраны КПП',
-               'комната Артёма (бытовка)', 'комната Маги (бытовка)', 'радар', 'топливная цистерна')
+               'комната Артёма (бытовка)', 'комната Маги (бытовка)', 'топливная цистерна', 'камера (КПЗ)')
         if key in big and key not in seen and len(t):
             seen.add(key); c = t.reshape(-1, 3); labels.append((c[:, 0].mean(), c[:, 1].mean(), c[:, 2].max() + 1, key.split(' (')[0].upper()))
     for key in ('Pad', 'Heli2'):

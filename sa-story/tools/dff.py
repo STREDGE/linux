@@ -92,7 +92,9 @@ def native(name):
 def tris(name):
     import numpy as np
     res = []
-    for verts, tr in (model(name) or native(name)):
+    try: parts = model(name) or native(name)
+    except Exception: parts = []
+    for verts, tr in parts:
         V = np.array(verts, float)
         for a, b_, c in tr:
             if max(a, b_, c) < len(V): res.append([V[a], V[b_], V[c]])

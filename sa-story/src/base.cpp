@@ -183,7 +183,7 @@ namespace
         for(auto& p : layout::kPieces) spots.push_back({ p.model, p.x, p.y, p.model == 2933 ? 10.0f : 0.8f });   // створки ворот могли быть сдвинуты
         for(auto& c : g_cars) { game::Vec w = W(c.u, c.v); spots.push_back({ c.model, w.x, w.y, 5.0f }); }
         { game::Vec w = W(layout::kLiftU, layout::kLiftV); spots.push_back({ layout::kLiftModel, w.x, w.y, 1.5f }); }
-        spots.push_back({ layout::kLiftGateModel, layout::kLiftGateX, layout::kLiftGateY, 1.0f });
+        if(layout::kLiftGateModel) spots.push_back({ layout::kLiftGateModel, layout::kLiftGateX, layout::kLiftGateY, 1.0f });
         for(auto& h : g_helis) { game::Vec w = W(h.u, h.v); spots.push_back({ h.model, w.x, w.y, 6.0f }); }
         auto mine = [](int h) {
             for(auto& o : g_objs) if(o.handle == h) return true;
@@ -266,10 +266,13 @@ namespace
             game::Vec c = W(layout::kLiftU, layout::kLiftV);
             layout::Piece lp = { layout::kLiftModel, c.x, c.y, layout::kLiftLowZ, 0.0f, -1, "платформа лифта" };
             g_lift = CreateAt(lp, nullptr); g_liftZ = layout::kLiftLowZ; g_liftDir = 0; g_liftRider = false;
-            if(!Is(0x0248, { Ai(layout::kLiftGateModel) })) { Do(0x0247, { Ai(layout::kLiftGateModel) }); Do(0x038B, {}); }
-            layout::Piece gp = { layout::kLiftGateModel, layout::kLiftGateX, layout::kLiftGateY, layout::kLiftGateZ, layout::kLiftGateH, -1, "барьер у лифта" };
-            g_liftGate = CreateAt(gp, nullptr); g_liftGateOpen = -1;
-            Do(0x0249, { Ai(layout::kLiftGateModel) });
+            if(layout::kLiftGateModel)
+            {   // барьер в проёме перил (если у крыши нет своего бортика)
+                if(!Is(0x0248, { Ai(layout::kLiftGateModel) })) { Do(0x0247, { Ai(layout::kLiftGateModel) }); Do(0x038B, {}); }
+                layout::Piece gp = { layout::kLiftGateModel, layout::kLiftGateX, layout::kLiftGateY, layout::kLiftGateZ, layout::kLiftGateH, -1, "барьер у лифта" };
+                g_liftGate = CreateAt(gp, nullptr); g_liftGateOpen = -1;
+                Do(0x0249, { Ai(layout::kLiftGateModel) });
+            }
             Do(0x0249, { Ai(layout::kLiftModel) });
             if(g_lift > 0) n++;
         }
@@ -1022,7 +1025,9 @@ namespace
     {
         for(auto it = g_jailed.begin(); it != g_jailed.end();)
         {
-            if(Ago(it->at, 30000)) { if(Is(0x056D, { Ai(it->ref) })) Do(0x009B, { Ai(it->ref) }); it = g_jailed.erase(it); }   // посидел — увели
+            bool exists = Is(0x056D, { Ai(it->ref) });
+            bool gone = !exists || (Ago(it->at, 6000) && (!OnScreen(RefPos(it->ref), 1.5f) || Ago(it->at, 20000)));
+            if(gone) { if(exists) Do(0x009B, { Ai(it->ref) }); it = g_jailed.erase(it); }   // дошёл до двери — увели внутрь
             else ++it;
         }
     }
@@ -1162,12 +1167,12 @@ bool AlarmOn() { return g_alarm; }
 void RaiseAlarm(const char* why) { if(g_live) StartAlarm(why ? why : "по рации"); }
 void DeliverPrisoner(int ref)
 {
-    game::Vec in = W(layout::kCellU, layout::kCellV, 0.5f);
+    // камера — здание (КПЗ): задержанный идёт к двери и «уводится внутрь» (внутрь здания не переносим — застрянет в стене)
+    game::Vec door = W(layout::kCellDropU, layout::kCellDropV, 0.5f);
     if(ref > 0 && Is(0x056D, { Ai(ref) }))
     {
         Do(0x0687, { Ai(ref) });
-        Do(0x00A1, { Ai(ref), Af(in.x), Af(in.y), Af(in.z) });                                 // в камеру
-        Do(0x05BA, { Ai(ref), Ai(30000) });                                                    // TASK_STAND_STILL
+        Do(0x05D3, { Ai(ref), Af(door.x), Af(door.y), Af(door.z), Ai(4), Ai(8000) });          // TASK_GO_STRAIGHT_TO_COORD — к двери
         g_jailed.push_back({ ref, Now() });
     }
     story::SetInt("arrests", story::GetInt("arrests", 0) + 1);
