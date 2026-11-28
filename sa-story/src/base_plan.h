@@ -8,8 +8,8 @@ namespace layout
     constexpr float kPadU = -6.00f, kPadV = -44.00f;
     constexpr float kHeli2U = 60.00f, kHeli2V = 4.00f;
     constexpr float kFrankU = -9.00f, kFrankV = -27.50f;
-    constexpr float kLiftU = -9.00f, kLiftV = -55.98f;
-    constexpr float kRoofLiftU = -9.00f, kRoofLiftV = -55.98f;
+    constexpr float kLiftU = -9.00f, kLiftV = -54.25f;
+    constexpr float kRoofLiftU = -9.00f, kRoofLiftV = -54.25f;
     constexpr float kMedU = 57.00f, kMedV = -10.00f;
     constexpr float kOwnGarageU = -66.00f, kOwnGarageV = 15.00f;
     constexpr float kFleetU = -36.00f, kFleetV = -8.00f;
@@ -18,10 +18,10 @@ namespace layout
     constexpr float kRangeStandU = 44.00f, kRangeStandV = 34.50f;
     constexpr float kRangeTargetsU = 70.00f, kRangeTargetsV = 34.50f;
     constexpr float kCellU = 34.08f, kCellV = 52.64f;
-    constexpr float kCellDropU = 18.58f, kCellDropV = 52.64f;
+    constexpr float kCellDropU = 28.88f, kCellDropV = 52.64f;
     constexpr float kArtyomU = -22.00f, kArtyomV = 20.20f;
     constexpr float kMagaU = -36.00f, kMagaV = 20.20f;
-    constexpr float kRestU = -36.00f, kRestV = 35.00f;
+    constexpr float kRestU = -36.00f, kRestV = 32.50f;
     constexpr float kRangeV = 34.50f;
     // лифт: платформа a51_ventcoverb (3117), низ коллизии −0.12, верх +0.13; начало модели — в центре
     constexpr int kLiftModel = 3117;
@@ -111,9 +111,9 @@ namespace layout
         { 3025, 2614.037f, -2431.917f, 16.213f, 90.0f, -1, "мишень" },
         { 3025, 2614.037f, -2434.917f, 16.213f, 90.0f, -1, "мишень" },
         { 3041, 2638.512f, -2430.504f, 13.126f, 90.0f, -1, "стойка тира" },
-        { 2934, 2608.494f, -2423.213f, 14.072f, 0.0f, -1, "пулеулавливатель (контейнеры)" },
+        { 2934, 2608.494f, -2422.813f, 14.072f, 0.0f, -1, "пулеулавливатель (контейнеры)" },
         { 2934, 2608.494f, -2430.513f, 14.072f, 0.0f, -1, "пулеулавливатель (контейнеры)" },
-        { 2934, 2608.494f, -2437.813f, 14.072f, 0.0f, -1, "пулеулавливатель (контейнеры)" },
+        { 2934, 2608.494f, -2438.213f, 14.072f, 0.0f, -1, "пулеулавливатель (контейнеры)" },
         { 16563, 2649.923f, -2448.640f, 11.354f, 0.0f, -1, "камера (КПЗ)" },
         { 1684, 2705.989f, -2420.015f, 14.210f, 0.0f, -1, "комната Артёма (бытовка)" },
         { 1684, 2719.989f, -2420.015f, 14.210f, 0.0f, -1, "комната Маги (бытовка)" },
@@ -129,7 +129,7 @@ namespace layout
         { 3279, 2610.790f, -2449.752f, 12.696f, 0.0f, -1, "вышка" },
         { 3279, 2749.790f, -2450.752f, 12.696f, 0.0f, -1, "вышка" },
         { 3864, 2669.997f, -2443.005f, 18.717f, 0.0f, -1, "прожектор" },
-        { 3864, 2692.597f, -2452.505f, 18.717f, 0.0f, -1, "прожектор" },
+        { 3864, 2694.197f, -2452.505f, 18.717f, 0.0f, -1, "прожектор" },
         { 3864, 2643.997f, -2413.005f, 18.717f, 0.0f, -1, "прожектор" },
         { 3864, 2725.997f, -2413.005f, 18.717f, 0.0f, -1, "прожектор" },
         { 3864, 2649.997f, -2394.005f, 18.717f, 0.0f, -1, "прожектор" },

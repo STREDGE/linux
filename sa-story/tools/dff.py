@@ -92,6 +92,22 @@ def native(name):
 def tris(name):
     import numpy as np
     res = []
+    # Мобильные DFF: число вершин брать из заголовка геометрии (mdl.py). native() считает его по размеру блока
+    # Native Data — тот в мобильных файлах занижен, и терялись треугольники (у штаба 647 из 830, у плиты лифта 4 из 16).
+    try:
+        import mdl
+        r = mdl.load(name)
+        if r and r['geoms']:
+            used = sorted(set(gi for fr, gi in r['atomics'])) or list(range(len(r['geoms'])))
+            for gi in used:
+                if gi >= len(r['geoms']): continue
+                g = r['geoms'][gi]; V = np.array(g['V'], float)
+                for mat, T in g['tris']:                     # треугольники по материалам: (номер материала, массив N×3)
+                    for a_, b_, c in T:
+                        if max(a_, b_, c) < len(V): res.append([V[a_], V[b_], V[c]])
+            if res: return np.array(res, float)
+    except Exception:
+        res = []
     try: parts = model(name) or native(name)
     except Exception: parts = []
     for verts, tr in parts:

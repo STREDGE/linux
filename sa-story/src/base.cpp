@@ -524,6 +524,9 @@ namespace
     // Встал на платформу — кнопка «Лифт: на крышу / вниз». Стоишь у лифта, а платформа на другом этаже — «Вызвать лифт».
     // Платформа едет командой «координаты и скорость» (0815): игра знает её скорость и везёт стоящего на ней.
     // Пока едешь — управление снято (не сойдёшь на полпути), а если физика отстала — мод ставит Артёма обратно на платформу.
+    // плита a51_ventcoverb — 3,57 × 2,11 м (±1,79 × ±1,06; по 3D-проверке модели). Раньше считали ±2,7 и держали в ±2,2 —
+    // «удержание» ставило Артёма за край плиты
+    constexpr float kLiftHalfX = 1.75f, kLiftHalfY = 1.02f, kLiftHoldX = 1.45f, kLiftHoldY = 0.75f;
     void LiftMove(int dir, bool rider)
     {
         if(g_lift <= 0 || g_liftDir) return;
@@ -571,7 +574,7 @@ namespace
             if(g_liftRider)
             {
                 float ptop = g_liftZ + 0.13f;
-                float rx = std::max(c.x - 2.2f, std::min(c.x + 2.2f, pp.x)), ry = std::max(c.y - 2.2f, std::min(c.y + 2.2f, pp.y));
+                float rx = std::max(c.x - kLiftHoldX, std::min(c.x + kLiftHoldX, pp.x)), ry = std::max(c.y - kLiftHoldY, std::min(c.y + kLiftHoldY, pp.y));
                 if(pp.z < ptop + 0.55f || pp.z > ptop + 1.9f || rx != pp.x || ry != pp.y)
                     Do(0x00A1, { Ai(PlayerChar()), Af(rx), Af(ry), Af(ptop + 1.05f) });            // на платформу
             }
@@ -585,7 +588,7 @@ namespace
         }
         bool atTop = g_liftZ > layout::kLiftLowZ + 1.0f;
         float h2 = Dist2(pp, Mk(c.x, c.y, 0));
-        bool onPad = !inCar && fabsf(pp.x - c.x) < 2.7f && fabsf(pp.y - c.y) < 2.7f && pp.z - top > -0.3f && pp.z - top < 2.4f;
+        bool onPad = !inCar && fabsf(pp.x - c.x) < kLiftHalfX && fabsf(pp.y - c.y) < kLiftHalfY && pp.z - top > -0.3f && pp.z - top < 2.4f;
         bool nearBottom = !inCar && h2 < 8.0f && fabsf(pp.z - (layout::kZ + 1.0f)) < 1.8f;
         bool nearTop = !inCar && h2 < 8.0f && fabsf(pp.z - (layout::kRoofZ + 1.0f)) < 1.8f;
         // надписи на обоих этажах
