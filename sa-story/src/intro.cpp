@@ -4,6 +4,7 @@
 #include "intro.h"
 
 #include <math.h>
+#include <algorithm>
 #include <vector>
 
 #include <swat/sgame.h>
@@ -25,7 +26,7 @@ namespace
     int g_heli = 0, g_pilot = 0, g_wp = 0;
     uint32_t g_start = 0, g_stageAt = 0;
     bool g_enemies[2] = {};
-    std::vector<int> g_spawned;
+    std::vector<int> g_spawned, g_enemyCars;   // бандиты вступления: отпускаем игре, только когда далеко и не видно
     uint32_t g_aimLostAt = 0, g_reattachAt = 0; int g_reattached = 0;
     int g_pilotOut = 0; uint32_t g_pilotOutAt = 0;
 
@@ -63,7 +64,9 @@ namespace
         int car = OutI(0x00A5, { Ai(i ? 492 : 412), Af(node.x), Af(node.y), Af(node.z + 0.5f), Aoi() });
         if(car <= 0) return;
         Do(0x0175, { Ai(car), Af(h) });
-        for(int k = 0; k < 3; ++k)
+        int seats = OutI(0x01EA, { Ai(car), Aoi() });                                           // GET_MAXIMUM_NUMBER_OF_PASSENGERS
+        int crew = 1 + std::max(0, std::min(2, seats));                                          // в двухдверной — двое, не трое
+        for(int k = 0; k < crew; ++k)
         {
             int ped = k == 0 ? OutI(0x0129, { Ai(car), Ai(7), Ai(102 + k), Aoi() }) : OutI(0x01C8, { Ai(car), Ai(7), Ai(102 + k), Ai(k - 1), Aoi() });
             if(ped <= 0) continue;
@@ -71,9 +74,8 @@ namespace
             if(k) Do(0x0713, { Ai(ped), Ai(PlayerRef()), Ai(-1), Af(0), Af(0), Af(0), Af(80.0f), Ai(4), Ai(0), Ai(60) });   // TASK_DRIVE_BY по Артёму
             else Do(0x05D1, { Ai(ped), Ai(car), Af(node.x + 300), Af(node.y - 300), Af(node.z), Af(20.0f), Ai(0), Ai(-1), Ai(2) });
             g_spawned.push_back(ped);
-            Do(0x01C2, { Ai(ped) });
         }
-        Do(0x01C3, { Ai(car) });
+        g_enemyCars.push_back(car);   // не отпускаем сразу: игра могла удалить машину вместе с людьми, у которых задача «выйти» — вылет
         LOG("ВСТУПЛЕНИЕ", "бандиты на маршруте (%d)", i + 1);
     }
 }
@@ -81,6 +83,7 @@ namespace
 void Start()
 {
     g_stage = S_LOAD; g_heli = g_pilot = 0; g_wp = 0; g_start = g_stageAt = Now(); g_enemies[0] = g_enemies[1] = false;
+    g_spawned.clear(); g_enemyCars.clear();
     g_aimLostAt = g_reattachAt = 0; g_reattached = 0;
     base::HoldPad(true);                                    // площадка на крыше — за нашим вертолётом
     LOG("ВСТУПЛЕНИЕ", "старт: вертолёт к базе");
@@ -89,12 +92,45 @@ bool Active() { return g_stage != S_OFF && g_stage != S_DONE; }
 bool Attached() { return g_stage == S_FLY || g_stage == S_APPROACH || g_stage == S_LAND; }
 void Abort() { g_stage = S_OFF; base::HoldPad(false); }
 
+// Бандиты вступления: отпустить игре тех, кто погиб или далеко и не виден (раньше отпускали сразу при создании)
+static void ReleaseEnemies(bool all)
+{
+    static uint32_t next = 0; uint32_t now = NowMs();
+    if(!all && now < next && next - now < 10000) return;
+    next = now + 2000;
+    V3 pp = Player() ? Pos(Player()) : Mk(0, 0, 0);
+    for(auto it = g_spawned.begin(); it != g_spawned.end();)
+    {
+        int r = *it;
+        if(!Is(0x056D, { Ai(r) })) { it = g_spawned.erase(it); continue; }
+        V3 p = RefPos(r);
+        bool far = Dist(p, pp) > 250 && !OnScreen(p, 3);
+        if(all || far || !RefAlive(r)) { Do(0x01C2, { Ai(r) }); it = g_spawned.erase(it); continue; }   // MARK_CHAR_AS_NO_LONGER_NEEDED
+        ++it;
+    }
+    for(auto it = g_enemyCars.begin(); it != g_enemyCars.end();)
+    {
+        int c = *it;
+        if(!Is(0x056E, { Ai(c) })) { it = g_enemyCars.erase(it); continue; }
+        uintptr_t v = Veh(c);
+        bool occupied = false;
+        if(v) for(int r : g_spawned) { uintptr_t p = Ped(r); if(p && PedVehicle(p) == v) occupied = true; }
+        V3 p = v ? Pos(v) : pp;
+        bool far = Dist(p, pp) > 250 && !OnScreen(p, 4);
+        if(!occupied && (all || far)) { Do(0x01C3, { Ai(c) }); it = g_enemyCars.erase(it); continue; }   // MARK_CAR_AS_NO_LONGER_NEEDED
+        ++it;
+    }
+}
+
 void Frame()
 {
+    if(!g_spawned.empty() || !g_enemyCars.empty()) ReleaseEnemies(false);
     if(g_pilotOut > 0 && Now() - g_pilotOutAt > 7000)
-    {   // пилот вышел — «ушёл в штаб»
-        if(Is(0x056D, { Ai(g_pilotOut) })) Do(0x009B, { Ai(g_pilotOut) });                      // DELETE_CHAR
-        g_pilotOut = 0;
+    {   // пилот вышел — «ушёл в штаб»: убираем, только когда он уже вне машины и его не видно (или прошло 40 с)
+        bool exists = Is(0x056D, { Ai(g_pilotOut) });
+        uintptr_t pp = exists ? Ped(g_pilotOut) : 0;
+        bool ready = !exists || (pp && !PedVehicle(pp) && (!OnScreen(Pos(pp), 1.5f) || Now() - g_pilotOutAt > 40000));
+        if(ready) { if(exists) Do(0x009B, { Ai(g_pilotOut) }); g_pilotOut = 0; }                // DELETE_CHAR
     }
     if(g_stage == S_OFF || g_stage == S_DONE || !Player()) return;
     int pc = PlayerRef();

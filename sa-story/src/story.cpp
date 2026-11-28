@@ -181,6 +181,20 @@ SDECL_HOOK(uintptr_t, SeekAimingCtrlH, uintptr_t task, uintptr_t ped)
     return SeekAimingCtrlH(task, ped);
 }
 
+// Страховка от вылета (лог 17:38): задача игры «выйти из машины» (CTaskComplexLeaveCar) в первом шаге не проверяет,
+// есть ли ещё машина. Если машину удалили (игра убрала отпущенную машину вместе с людьми), игра падала.
+// Машины нет — выходить неоткуда: задача заканчивается (дальнейший шаг игра проверяет сама).
+SDECL_HOOK(uintptr_t, LeaveCarFirstH, uintptr_t task, uintptr_t ped)
+{
+    if(task && *(uintptr_t*)(task + 0x18) == 0)
+    {
+        static uint32_t s_logAt = 0; uint32_t now = game::TimeMs();
+        if(now - s_logAt > 10000 || now < s_logAt) { s_logAt = now; LOG("ЗАЩИТА", "задача «выйти из машины» без машины — завершена (вместо вылета)"); }
+        return 0;
+    }
+    return LeaveCarFirstH(task, ped);
+}
+
 SDECL_HOOKv(RebuildPlayerH, uintptr_t ped, bool ignoreFat)
 {
     if(SkipRebuild(ped)) return;
@@ -267,6 +281,9 @@ bool Install(void* h)
     void* sa = (void*)aml->GetSym(h, "_ZN28CTaskComplexSeekEntityAiming14ControlSubTaskEP4CPed");
     if(sa) aml->Hook(sa, (void*)HookOf_SeekAimingCtrlH, (void**)&SeekAimingCtrlH);
     else LOG("ОШИБКА", "нет задачи игры SeekEntityAiming — страховка от вылета не стоит");
+    void* lc = (void*)aml->GetSym(h, "_ZN20CTaskComplexLeaveCar18CreateFirstSubTaskEP4CPed");
+    if(lc) aml->Hook(lc, (void*)HookOf_LeaveCarFirstH, (void**)&LeaveCarFirstH);
+    else LOG("ОШИБКА", "нет задачи игры LeaveCar — страховка от вылета не стоит");
     ui::SetNewGameHandler([](int choice) { g_pendingChoice = choice; });
     g_installed = true;
     LOG("РЕЖИМ", "готов: при «Новой игре» — выбор «Обычная GTA / S.W.A.T.»");

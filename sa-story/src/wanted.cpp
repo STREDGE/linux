@@ -59,7 +59,7 @@ namespace
     std::vector<int> g_cars;
     bool g_release = false;                     // «Отпустить подмогу»
 
-    struct Call { bool on = false; int kind = 0; V3 at; int blip = 0; bool spawned = false; uint32_t start = 0; std::vector<int> refs; std::string text; };
+    struct Call { bool on = false; int kind = 0; int car = 0; V3 at; int blip = 0; bool spawned = false; uint32_t start = 0; std::vector<int> refs; std::string text; };
     Call g_call;
 
     bool LoadModels(const std::vector<int>& m)
@@ -146,7 +146,9 @@ namespace
         else Do(0x0397, { Ai(car), Ai(1) });                                                      // SWITCH_CAR_SIREN
         g_cars.push_back(car);
         int made = 0;
-        for(int i = 0; i < sq.count; ++i)
+        int seats = OutI(0x01EA, { Ai(car), Aoi() });                                           // GET_MAXIMUM_NUMBER_OF_PASSENGERS
+        int crew = std::max(1, std::min(sq.count, 1 + std::max(0, seats)));                      // не сажать больше, чем мест
+        for(int i = 0; i < crew; ++i)
         {
             int model = heli && i == 0 ? 280 : sq.ped;                                            // пилот — полицейский
             int ped = i == 0 ? OutI(0x0129, { Ai(car), Ai(sq.pedType), Ai(model), Aoi() })      // CREATE_CHAR_INSIDE_CAR
@@ -492,6 +494,11 @@ namespace
         "Диспетчер: торговец на углу, без оружия. 1 звезда.",
         "Диспетчер: перестрелка банд, автоматы. 4 звезды.",
     };
+    void EndCall()
+    {
+        if(g_call.car > 0 && Is(0x056E, { Ai(g_call.car) })) Do(0x01C3, { Ai(g_call.car) });   // MARK_CAR_AS_NO_LONGER_NEEDED
+        g_call = Call();
+    }
     void CallFrame()
     {
         if(!g_call.on) return;
@@ -506,7 +513,7 @@ namespace
             if(g_call.kind == 1)
             {
                 int car = OutI(0x00A5, { Ai(RndI(0, 1) ? 410 : 412), Af(g_call.at.x), Af(g_call.at.y), Af(g_call.at.z + 0.5f), Aoi() });
-                if(car > 0) { int d = OutI(0x0129, { Ai(car), Ai(20), Ai(105), Aoi() }); if(d > 0) { g_call.refs.push_back(d); SetStars(d, stars, "угон"); } Do(0x01C3, { Ai(car) }); }
+                if(car > 0) { int d = OutI(0x0129, { Ai(car), Ai(20), Ai(105), Aoi() }); if(d > 0) { g_call.refs.push_back(d); SetStars(d, stars, "угон"); } g_call.car = car; }   // машину не отпускаем сразу (игра могла удалить её с людьми — вылет)
             }
             else
                 for(int i = 0; i < n; ++i)
@@ -534,7 +541,7 @@ namespace
                 ui::Result(true, "ВЫЗОВ ЗАКРЫТ", "+$" + std::to_string(reward));
                 Do(0x0394, { Ai(1) });                                                           // PLAY_MISSION_PASSED_TUNE
                 LOG("ВЫЗОВ", "закрыт, награда $%d", reward);
-                g_call = Call();
+                EndCall();
             }
         }
         if(g_call.on && Ago(g_call.start, 420000))
@@ -542,7 +549,7 @@ namespace
             ui::Notice("Вызов отменён: время вышло");
             if(g_call.blip > 0) Do(0x0164, { Ai(g_call.blip) });
             LOG("ВЫЗОВ", "отменён по времени");
-            g_call = Call();
+            EndCall();
         }
     }
 
