@@ -1,5 +1,7 @@
 #include "ui.h"
 
+#include <algorithm>
+
 #include <mod/amlmod.h>
 #include <imgui/imgui.h>
 #include <float.h>
@@ -227,10 +229,21 @@ namespace
     }
     void DrawSigns()
     {
+        // ближние — первыми; надпись, которая легла бы на уже нарисованную, пропускаем (раньше три подписи слипались)
+        game::Vec me = game::PlayerPos();
+        std::sort(g_signs.begin(), g_signs.end(), [&](const SignMark& a, const SignMark& b) {
+            float da = (a.at.x - me.x) * (a.at.x - me.x) + (a.at.y - me.y) * (a.at.y - me.y);
+            float db = (b.at.x - me.x) * (b.at.x - me.x) + (b.at.y - me.y) * (b.at.y - me.y);
+            return da < db; });
+        std::vector<ImVec2> drawn;
         for(auto& s : g_signs)
         {
             float sx, sy;
             if(!game::WorldToScreen(s.at, sx, sy)) continue;
+            bool clash = false;
+            for(auto& d : drawn) if(fabsf(d.x - sx) < U(24) && fabsf(d.y - sy) < U(6)) clash = true;
+            if(clash) continue;
+            drawn.push_back(ImVec2(sx, sy));
             Text(F_SMALL, sx, sy, Col(s.rgb, 1), 1, s.text, U(60));
             if(!s.hint.empty()) Text(F_SMALL, sx, sy + U(3.2f), Col(0xFFFFFF, 0.85f), 0.85f, s.hint, U(70));
         }

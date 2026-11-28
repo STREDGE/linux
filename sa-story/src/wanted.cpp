@@ -157,7 +157,7 @@ namespace
             made++;
             if(sq.weapon) { swat::GiveWeapon(ped, sq.weapon, 600); Do(0x01B9, { Ai(ped), Ai(sq.weapon) }); }
             Do(0x02E2, { Ai(ped), Ai(kind >= 1 && kind <= 4 ? 75 : 55) });                       // SET_CHAR_ACCURACY
-            Do(0x0526, { Ai(ped), Ai(1) });                                                       // SET_CHAR_STAY_IN_CAR_WHEN_JACKED
+            Do(0x077A, { Ai(ped), Ai(0), Ai(0) });                                                // SET_CHAR_RELATIONSHIP: уважает игрока — Артём может забрать их машину, мстить не будут
             Do(0x087E, { Ai(ped), Ai(0) });                                                       // SET_CHAR_DROPS_WEAPONS_WHEN_DEAD 0
             Unit u; u.ref = ped; u.car = car; u.target = target; u.kind = kind; u.seat = i; u.born = Now(); u.backup = backup;
             g_units.push_back(u);
@@ -247,6 +247,23 @@ namespace
             else Do(0x05CA, { Ai(u.ref), Ai(u.car), Ai(20000), Ai(u.seat - 1) });                 // TASK_ENTER_CAR_AS_PASSENGER
         }
         else Do(0x05DA, { Ai(u.ref), Af(Pos(Player()).x), Af(Pos(Player()).y), Af(Pos(Player()).z), Af(80.0f), Ai(60000) });   // TASK_FLEE_POINT — уйти
+    }
+
+    // Свои в Артёма не стреляют (лог 17:51: боец S.W.A.T. расстрелял Артёма, который полез в их Enforcer).
+    // Каждый кадр: кто из наших целится в Артёма — приказ снят.
+    void FriendlyGuard()
+    {
+        uintptr_t pl = Player(); if(!pl) return;
+        for(auto& u : g_units)
+        {
+            uintptr_t p = Ped(u.ref);
+            if(p && AimTarget(p) == pl)
+            {
+                Do(0x0687, { Ai(u.ref) });                                                        // CLEAR_CHAR_TASKS
+                u.order = 0; u.taskAt = Now();
+                static uint32_t s_logAt = 0; if(Ago(s_logAt, 5000)) { s_logAt = Now(); LOG("РОЗЫСК", "свой (%s) целился в Артёма — отставить", KindName(u.kind)); }
+            }
+        }
     }
 
     void UnitsFrame()
@@ -398,6 +415,7 @@ namespace
         {
             Do(0x09B6, { Ai(ref), Ai(0) });                                                           // SET_CHAR_WANTED_BY_POLICE 0
             Do(0x0961, { Ai(ref), Ai(0) });                                                           // SET_CHAR_KEEP_TASK 0
+            Do(0x02AB, { Ai(ref), Ai(0), Ai(0), Ai(0), Ai(0), Ai(0) });                               // снять неуязвимость (если сдавался)
             Do(0x01C2, { Ai(ref) });                                                                  // отпустить игре (не удаляем!)
         }
         LOG("РОЗЫСК", "#%d снят с розыска: %s", ref, why);
@@ -719,7 +737,14 @@ void Surrendered(int ref)
     Do(0x0687, { Ai(ref) });                                                                      // CLEAR_CHAR_TASKS
     Do(0x05C4, { Ai(ref), Ai(8000) });                                                            // TASK_HANDS_UP
     Do(0x048F, { Ai(ref) });                                                                      // REMOVE_ALL_CHAR_WEAPONS
-    for(auto& u : g_units) if(u.target == ref) u.order = 0;                                        // полиция — сразу на задержание
+    Do(0x09B6, { Ai(ref), Ai(0) });                                                               // полиция игры — тоже не стреляет
+    Do(0x02AB, { Ai(ref), Ai(1), Ai(0), Ai(0), Ai(0), Ai(0) });                                   // SET_CHAR_PROOFS: пули — сдавшегося не добивают
+    for(auto& u : g_units)
+        if(u.target == ref)
+        {   // стрелки — сразу прекратить огонь (раньше стреляли ещё 2 с и убивали сдавшегося)
+            if(Is(0x056D, { Ai(u.ref) }) && RefAlive(u.ref)) Do(0x0687, { Ai(u.ref) });
+            u.order = 0; u.taskAt = 0;
+        }
     LOG("РОЗЫСК", "#%d сдался", ref);
 }
 void Arrested(int ref)
@@ -780,7 +805,7 @@ void Frame()
 {
     if(!Player()) return;
     WHERE("розыск: подозреваемые"); SuspectsFrame();
-    WHERE("розыск: подмога"); UnitsFrame();
+    WHERE("розыск: подмога"); FriendlyGuard(); UnitsFrame();
     WHERE("розыск: вызов"); CallFrame();
     WHERE("розыск: кнопки"); StarsButton();
     RadioButton();

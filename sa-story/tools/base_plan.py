@@ -90,6 +90,7 @@ rail(28.56 - i, -4.73 + i, -2.71 + i, -4.73 + i)                  # юг (вос
 rail(-2.71 + i, -4.73 + i, -2.71 + i, -1.76 + i)                  # уступ
 rail(-2.71 + i, -1.76 + i, -33.07 + i, -1.76 + i)                 # юг (западная часть)
 rail(-33.07 + i, -1.76 + i, -33.07 + i, 21.58 - i, gap=(LIFT_LY + 1.76 - i - 3.0, LIFT_LY + 1.76 - i + 3.0))   # запад, разрыв у лифта
+LIFT_GATE = (hq['x'] - 33.07 + i, hq['y'] + LIFT_LY - 3.21, RAIL_Z, 90.0)       # перила-барьер поперёк проёма (6,4 м)
 u, v = local(hqp, 24, 16); put('satdishsml', u, v, 200, dz=ROOF, what='антенна на крыше', color=(210, 210, 215))
 for lx in (-24, -10):                                   # флаги на фасаде (настенная модель — на стене, как задумано)
     u, v = local(hqp, lx, -2.1); x, y = W(u, v); put_origin('vegasflag1', x, y, KZ + 10.0, -90, what='флаг на фасаде штаба', color=(200, 60, 60))
@@ -142,14 +143,14 @@ put('grill', -36, 38.5, 0, what='мангал')
 T = (190, 80, 70)
 for tu, tv in ((73, -54), (-73, -55.5), (73, 54), (-66, 55)): put('a51_spottower', tu, tv, 0, what='вышка', color=T)
 P['Towers'] = [(73, -54), (-73, -55.5), (73, 54), (-66, 55)]
-for lu, lv in ((21, 56.5), (-8.6, 56.5), (40, 17), (-42, 17), (34, -2), (-34, -2), (41, -9), (-58, -14), (-28, 35), (48, 44)):
+for lu, lv in ((21, 56.5), (-8.6, 56.5), (40, 17), (-42, 17), (34, -2), (-36, 2), (41, -9), (-62, -8), (-28, 35), (48, 44)):
     put('ws_floodlight', lu, lv, 0, what='прожектор', color=(235, 225, 150))
 
 # ---------------- вид «Обычная» (0) и «Готэм» (1) ----------------
 put('sfx_flag02', -9.5, 58.5, 0, dz=3.0, look=0, what='флажок у КПП'); put('sfx_flag02', 9.5, 58.5, 0, dz=3.0, look=0, what='флажок у КПП')
-for du, dv in ((-9, 41), (18, 14), (-34, -8), (52, 8), (-58, 30), (60, 46)): put('cj_flame_drum', du, dv, 0, look=1, what='бочка с огнём', color=(230, 120, 40))
+for du, dv in ((-9, 41), (18, 14), (-62, 4), (52, 8), (-58, 30), (60, 46)): put('cj_flame_drum', du, dv, 0, look=1, what='бочка с огнём', color=(230, 120, 40))
 put('cj_skip_rubbish', 40, 56, 0, look=1, what='мусорный контейнер'); put('cj_dumpster', -62, 40, 90, look=1, what='мусорка')
-put('cj_dumpster', 36, -4, 0, look=1, what='мусорка')
+put('cj_dumpster', 35, -16, 0, look=1, what='мусорка')
 
 # ---------------- люди, маршрут, машины ----------------
 STAFF = [('Охранник Бойко', 9, 57, 0), ('Охранник Мартинес', -9, 52, 180), ('Фрэнк', P['Frank'][0] + 2.0, P['Frank'][1] - 2.5, 180),
@@ -176,6 +177,11 @@ def check():
             if ox > 0.3 and oy > 0.3: bad += 1; print('ПЕРЕСЕЧЕНИЕ: %s  и  %s  (%.1f x %.1f м)' % (a[0], b[0], ox, oy))
     for w, x0, y0, x1, y1 in boxes:
         if x0 < CX - 81.5 or x1 > CX + 81.5 or y0 < CY - 61.5 or y1 > CY + 61.5: bad += 1; print('ЗА ЗАБОРОМ:', w, round(CX - x1, 1), round(CX - x0, 1), round(CY - y1, 1), round(CY - y0, 1))
+    spots = [(-36 - 4 * k, -8, 'служебная машина') for k in range(6)] + [(50, -4, 'скорая')]
+    for su, sv, what in spots:
+        x, y = W(su, sv)
+        for w, x0, y0, x1, y1 in boxes:
+            if x0 - 2.5 < x < x1 + 2.5 and y0 - 4.5 < y < y1 + 4.5: bad += 1; print('МЕСТО МАШИНЫ ЗАНЯТО:', what, (su, sv), w)
     print('построек: %d, проблем: %d' % (len(pieces), bad))
 
 def header(path):
@@ -186,6 +192,8 @@ def header(path):
     o.append('    constexpr float kRangeV = %.2ff;' % P['RangeStand'][1])
     o.append('    // лифт: платформа a51_ventcoverb (3117), низ коллизии −0.12, верх +0.13; начало модели — в центре')
     o.append('    constexpr int kLiftModel = 3117;')
+    o.append('    constexpr int kLiftGateModel = 994;                                         // барьер в проёме перил (закрыт, пока лифта нет наверху)')
+    o.append('    constexpr float kLiftGateX = %.3ff, kLiftGateY = %.3ff, kLiftGateZ = %.3ff, kLiftGateH = %.1ff;' % LIFT_GATE)
     o.append('    constexpr float kLiftLowZ = kZ + 0.12f, kLiftHighZ = kZ + %.2ff;          // начало платформы внизу и наверху' % (ROOF - 0.13))
     o.append('    struct Pt { float u, v; };')
     o.append('    constexpr Pt kTowers[] = { %s };' % ', '.join('{ %.1ff, %.1ff }' % t for t in P['Towers']))

@@ -99,19 +99,20 @@ namespace
     bool g_built = false, g_peopleOn = false, g_live = false;
     uint32_t g_nextCars = 0, g_nextAmbient = 0;
     int g_blipBase = 0;
-    struct Car { int model; float u, v, planH; int handle; const char* what; uint32_t goneAt; };
+    struct Car { int model; float u, v, planH; int handle; const char* what; uint32_t goneAt; uint32_t bornAt = 0; int quickDeaths = 0; uint32_t bannedUntil = 0; };
     std::vector<Car> g_cars = {
         { 427, layout::kFleetU, layout::kFleetV, 0, 0, "Enforcer", 0 }, { 601, layout::kFleetU - 4.0f, layout::kFleetV, 0, 0, "фургон S.W.A.T.", 0 },
         { 596, layout::kFleetU - 8.0f, layout::kFleetV, 0, 0, "полицейская машина", 0 }, { 490, layout::kFleetU - 12.0f, layout::kFleetV, 0, 0, "FBI Rancher", 0 },
         { 599, layout::kFleetU - 16.0f, layout::kFleetV, 0, 0, "полицейский джип", 0 }, { 523, layout::kFleetU - 20.0f, layout::kFleetV, 0, 0, "полицейский мотоцикл", 0 },
-        { 416, layout::kMedU - 13.0f, layout::kMedV + 1.0f, 90, 0, "скорая у медпункта", 0 },
+        { 416, 50.0f, -4.0f, 90, 0, "скорая у медпункта", 0 },
     };
     struct Heli { int model; float u, v; int handle; uint32_t goneAt; const char* what; };
     std::vector<Heli> g_helis = { { 497, layout::kPadU, layout::kPadV, 0, 0, "полицейский «Маврик»" }, { 487, layout::kHeli2U, layout::kHeli2V, 0, 0, "«Маврик»" } };
     int g_introHeli = 0;
     bool g_holdPad = false;
     // лифт: платформа у западной стены штаба, ездит между землёй и крышей
-    int g_lift = 0; float g_liftZ = layout::kLiftLowZ; int g_liftDir = 0; bool g_liftRider = false; uint32_t g_liftLast = 0;                 // идёт вступление: площадка занята его вертолётом — свой «Маврик» не ставим
+    int g_lift = 0; float g_liftZ = layout::kLiftLowZ; int g_liftDir = 0; bool g_liftRider = false; uint32_t g_liftLast = 0;
+    int g_liftGate = 0; int g_liftGateOpen = -1;     // перила-барьер в проёме на крыше: открыт только когда платформа стоит наверху                 // идёт вступление: площадка занята его вертолётом — свой «Маврик» не ставим
     bool g_gateBlocked = false;             // Т149: Enforcer стоит в воротах
     std::vector<int> g_blips;               // значки точек базы на карте
 
@@ -159,7 +160,7 @@ namespace
     {
         for(auto& o : g_objs) if(Is(0x03CA, { Ai(o.handle) })) Do(0x0108, { Ai(o.handle) }); // DOES_OBJECT_EXIST / DELETE_OBJECT
         g_objs.clear(); g_gate[0] = g_gate[1] = 0; g_gateOpen = 0; g_builtLook = -1;
-        g_lift = 0; g_liftDir = 0; if(g_liftRider) { Do(0x01B4, { Ai(0), Ai(1) }); g_liftRider = false; }
+        g_lift = 0; g_liftGate = 0; g_liftGateOpen = -1; g_liftDir = 0; if(g_liftRider) { Do(0x01B4, { Ai(0), Ai(1) }); g_liftRider = false; }
     }
 
     // ---------------------------------------------------------------- постройка
@@ -182,6 +183,7 @@ namespace
         for(auto& p : layout::kPieces) spots.push_back({ p.model, p.x, p.y, p.model == 2933 ? 10.0f : 0.8f });   // створки ворот могли быть сдвинуты
         for(auto& c : g_cars) { game::Vec w = W(c.u, c.v); spots.push_back({ c.model, w.x, w.y, 5.0f }); }
         { game::Vec w = W(layout::kLiftU, layout::kLiftV); spots.push_back({ layout::kLiftModel, w.x, w.y, 1.5f }); }
+        spots.push_back({ layout::kLiftGateModel, layout::kLiftGateX, layout::kLiftGateY, 1.0f });
         for(auto& h : g_helis) { game::Vec w = W(h.u, h.v); spots.push_back({ h.model, w.x, w.y, 6.0f }); }
         auto mine = [](int h) {
             for(auto& o : g_objs) if(o.handle == h) return true;
@@ -264,6 +266,10 @@ namespace
             game::Vec c = W(layout::kLiftU, layout::kLiftV);
             layout::Piece lp = { layout::kLiftModel, c.x, c.y, layout::kLiftLowZ, 0.0f, -1, "платформа лифта" };
             g_lift = CreateAt(lp, nullptr); g_liftZ = layout::kLiftLowZ; g_liftDir = 0; g_liftRider = false;
+            if(!Is(0x0248, { Ai(layout::kLiftGateModel) })) { Do(0x0247, { Ai(layout::kLiftGateModel) }); Do(0x038B, {}); }
+            layout::Piece gp = { layout::kLiftGateModel, layout::kLiftGateX, layout::kLiftGateY, layout::kLiftGateZ, layout::kLiftGateH, -1, "барьер у лифта" };
+            g_liftGate = CreateAt(gp, nullptr); g_liftGateOpen = -1;
+            Do(0x0249, { Ai(layout::kLiftGateModel) });
             Do(0x0249, { Ai(layout::kLiftModel) });
             if(g_lift > 0) n++;
         }
@@ -274,6 +280,22 @@ namespace
     }
 
     // ---------------------------------------------------------------- машины и вертолёты
+    // Место под машину свободно? Остов (сгоревшая/разбитая без людей) на месте убираем, пока его не видно;
+    // живую машину на месте не трогаем — просто ждём.
+    bool SpotFree(const game::Vec& p, float r)
+    {
+        bool free = true;
+        V3 at = Mk(p.x, p.y, p.z);
+        ForEachVehicle([&](uintptr_t v) {
+            if(Dist(Pos(v), at) > r + 1.5f) return;
+            int h = VehRef(v);
+            bool wreck = VehHealth(v) <= 0 || Is(0x0119, { Ai(h) });                            // IS_CAR_DEAD
+            if(wreck && !VehDriver(v) && !OnScreen(Pos(v), 4.0f)) { Do(0x00A6, { Ai(h) }); LOG("БАЗА", "остов на месте служебной машины убран"); return; }   // DELETE_CAR
+            free = false;
+        });
+        return free;
+    }
+
     void KeepCars()
     {
         bool far = Dist2(Pos(Player()), layout::V(W(0, 0))) > 60.0f;
@@ -293,16 +315,24 @@ namespace
                 continue;
             }
             // разбита или угнана: новая на месте — когда игрока рядом нет (не из воздуха на глазах)
-            if(c.handle > 0) { Do(0x01C3, { Ai(c.handle) }); c.handle = 0; c.goneAt = Now(); }
+            if(c.handle > 0)
+            {
+                // сгорела сразу после появления — что-то не так с местом: не ставим по кругу (так копились остовы)
+                if(c.bornAt && !Ago(c.bornAt, 30000)) { if(++c.quickDeaths >= 2) { c.bannedUntil = Now() + 300000; LOG("БАЗА", "%s дважды погиб сразу после появления — пауза 5 минут", c.what); } }
+                else c.quickDeaths = 0;
+                Do(0x01C3, { Ai(c.handle) }); c.handle = 0; c.goneAt = Now();
+            }
             if(c.goneAt && !far) continue;
+            if(c.bannedUntil && !Ago(c.bannedUntil - 300000, 300000)) continue;
             if(!LoadModels({ c.model })) continue;
             game::Vec p = W(c.u, c.v, 0.6f);
+            if(!SpotFree(p, 4.5f)) continue;                                                  // место занято (остов/чужая) — не ставим сверху
             int h = OutI(0x00A5, { Ai(c.model), Af(p.x), Af(p.y), Af(p.z), Aoi() });          // CREATE_CAR
             if(h <= 0) continue;
             Do(0x0175, { Ai(h), Af(PlanToWorldH(c.planH)) });                                 // SET_CAR_HEADING
             Do(0x020A, { Ai(h), Ai(1) });                                                     // LOCK_CAR_DOORS 1 — открыта
             Do(0x0249, { Ai(c.model) });
-            c.handle = h; c.goneAt = 0;
+            c.handle = h; c.goneAt = 0; c.bornAt = Now();
             LOG("БАЗА", "служебный транспорт: %s", c.what);
         }
         for(auto& hh : g_helis)
@@ -326,6 +356,7 @@ namespace
             if(!far && hh.goneAt) continue;
             if(!LoadModels({ hh.model })) continue;
             game::Vec p = W(hh.u, hh.v); p.z = layout::kRoofZ + 1.2f;
+            if(!SpotFree(p, 6.0f)) continue;
             int h = OutI(0x00A5, { Ai(hh.model), Af(p.x), Af(p.y), Af(p.z), Aoi() });
             if(h <= 0) continue;
             Do(0x0175, { Ai(h), Af(PlanToWorldH(90)) });
@@ -367,6 +398,21 @@ namespace
     }
 
     // ---------------------------------------------------------------- люди
+    // видна ли точка с камеры (раз в 0,3 с на каждую надпись — лучи недорогие, но не каждый кадр)
+    bool SignVisible(int id, const V3& at)
+    {
+        static uint32_t when[16] = {}; static bool vis[16] = {};
+        if(id < 0 || id >= 16) return true;
+        uint32_t now = Now();
+        if(now - when[id] > 300 || now < when[id])
+        {
+            when[id] = now;
+            V3 cp, cf;
+            vis[id] = !Camera(cp, cf) || !Ray(cp, at, nullptr, nullptr, true, false, false, false);
+        }
+        return vis[id];
+    }
+
     // ---------------------------------------------------------------- лифт
     // Встал на платформу — кнопка «Лифт: на крышу / вниз». Стоишь у лифта, а платформа на другом этаже — «Вызвать лифт».
     // Платформа едет командой «координаты и скорость» (0815): игра знает её скорость и везёт стоящего на ней.
@@ -379,9 +425,29 @@ namespace
         Do(0x018C, { Af(W(layout::kLiftU, layout::kLiftV).x), Af(W(layout::kLiftU, layout::kLiftV).y), Af(g_liftZ + 1), Ai(1052) });   // ADD_ONE_OFF_SOUND — сигнал
         LOG("БАЗА", "лифт едет %s%s", dir > 0 ? "наверх" : "вниз", rider ? " с Артёмом" : " (вызван)");
     }
+    // объект: видим и твёрдый / спрятан (флаги CEntity +0x28: бит 0 — столкновения, бит 7 — видимость; как в сносе)
+    uintptr_t ObjEnt(int h)
+    {
+        uintptr_t pp = g_objPoolSym ? *(uintptr_t*)g_objPoolSym : 0;
+        if(!pp || h <= 0) return 0;
+        uintptr_t arr = Fld<uintptr_t>(pp, 0), flags = Fld<uintptr_t>(pp, 8); int size = Fld<int>(pp, 0x10);
+        int i = h >> 8;
+        if(!arr || !flags || i < 0 || i >= size || Fld<uint8_t>(flags, i) != (uint8_t)(h & 0xFF)) return 0;
+        return arr + (uintptr_t)i * 0x220;
+    }
+    void SetSolid(int h, bool on)
+    {
+        uintptr_t e = ObjEnt(h); if(!e) return;
+        uint32_t& f = Fld<uint32_t>(e, 0x28);
+        if(on) f |= 0x81u; else f &= ~0x81u;
+    }
     void LiftFrame()
     {
         if(g_lift <= 0 || !Is(0x03CA, { Ai(g_lift) })) return;
+        {   // барьер: открыт только когда платформа стоит наверху (раньше в проём можно было шагнуть, пока лифт ехал)
+            int open = (g_liftDir == 0 && g_liftZ > layout::kLiftHighZ - 0.05f) ? 1 : 0;
+            if(g_liftGate > 0 && open != g_liftGateOpen) { SetSolid(g_liftGate, !open); g_liftGateOpen = open; }
+        }
         game::Vec c = W(layout::kLiftU, layout::kLiftV);
         uintptr_t pl = Player(); V3 pp = Pos(pl);
         bool inCar = PedVehicle(pl) != 0;
@@ -417,12 +483,12 @@ namespace
         bool nearTop = !inCar && h2 < 8.0f && fabsf(pp.z - (layout::kRoofZ + 1.0f)) < 1.8f;
         // надписи на обоих этажах
         float dB = Dist(pp, Mk(c.x, c.y, layout::kZ)), dT = Dist(pp, Mk(c.x, c.y, layout::kRoofZ));
-        if(dB < 90) { game::Vec s = c; s.z = layout::kZ + 3.6f; ui::Sign(s, "ЛИФТ", dB < 18 ? (atTop ? "вызови или поднимись" : "встань на платформу") : "", 0xF2C14E); }
-        if(dT < 60) { game::Vec s = c; s.z = layout::kRoofZ + 3.6f; ui::Sign(s, "ЛИФТ ВНИЗ", dT < 18 ? (atTop ? "встань на платформу" : "вызови лифт") : "", 0xF2C14E); }
+        if(dB < 45 && SignVisible(14, Mk(c.x, c.y, layout::kZ + 3.6f))) { game::Vec s = c; s.z = layout::kZ + 3.6f; ui::Sign(s, "ЛИФТ", dB < 15 ? (atTop ? "вызови или поднимись" : "встань на платформу") : "", 0xF2C14E); }
+        if(dT < 45 && SignVisible(15, Mk(c.x, c.y, layout::kRoofZ + 3.6f))) { game::Vec s = c; s.z = layout::kRoofZ + 3.6f; ui::Sign(s, "ЛИФТ ВНИЗ", dT < 15 ? (atTop ? "встань на платформу" : (g_liftDir ? "лифт едет — жди" : "вызови лифт")) : "", 0xF2C14E); }
         if(ui::MenuOpen()) return;
         if(onPad) ui::ActionButton(0, atTop ? "Лифт: вниз" : "Лифт: на крышу", [atTop]() { LiftMove(atTop ? -1 : 1, true); });
-        else if(nearBottom && atTop) ui::ActionButton(0, "Вызвать лифт", []() { LiftMove(-1, false); });
-        else if(nearTop && !atTop) ui::ActionButton(0, "Вызвать лифт", []() { LiftMove(1, false); });
+        else if(nearBottom && atTop) ui::ActionButton(0, "Вызвать лифт", []() { LiftMove(-1, false); ui::Notice("Лифт едет вниз — жди"); });
+        else if(nearTop && !atTop) ui::ActionButton(0, "Вызвать лифт", []() { LiftMove(1, false); ui::Notice("Лифт поднимается — жди у перил, барьер откроется"); });
     }
 
     void SayLine(Staff& s, const char* text)
@@ -441,6 +507,7 @@ namespace
         Do(0x0173, { Ai(h), Af(PlanToWorldH(s.planH)) });
         Do(0x02AB, { Ai(h), Ai(1), Ai(1), Ai(1), Ai(1), Ai(1) });                             // SET_CHAR_PROOFS — свои неуязвимы
         Do(0x0568, { Ai(h), Ai(1) });                                                         // SET_CHAR_NEVER_TARGETTED
+        Do(0x077A, { Ai(h), Ai(0), Ai(0) });                                                  // SET_CHAR_RELATIONSHIP: уважает игрока (не мстит за толчок)
         if(s.weapon) { swat::GiveWeapon(h, s.weapon, 200); }
         Do(0x0249, { Ai(s.model) });
         s.ref = h; s.taskAt = 0; s.alarmHurt = false;
@@ -460,8 +527,9 @@ namespace
             if(s.released) continue;
             if(s.ref > 0 && !RefAlive(s.ref)) { s.ref = 0; }
             if(s.ref <= 0) { SpawnStaff(s); continue; }
-            if(g_alarm) continue;                                     // в бою людьми командует оборона
             uintptr_t ped = Ped(s.ref); if(!ped) continue;
+            if(AimTarget(ped) == pl) { Do(0x0687, { Ai(s.ref) }); s.taskAt = 0; LOG("БАЗА", "%s целился в Артёма — отставить", s.name); }   // свои в своих не стреляют
+            if(g_alarm) continue;                                     // в бою людьми командует оборона
             V3 sp = Pos(ped);
             float d = Dist(sp, pp);
             // реплики, когда подходишь
@@ -902,8 +970,8 @@ namespace
             game::Vec p = W(m.u, m.v, m.dz);
             float md = Dist(Pos(Player()), Mk(p.x, p.y, p.z));
             if(md > 120) continue;
-            // надпись над точкой: издалека — название, вблизи — ещё и что тут делают
-            if(md < 90) { game::Vec sg = p; sg.z += 3.2f; ui::Sign(sg, m.sign, md < 18 ? m.hint : "", md < 40 ? 0xF2C14E : 0xD8DCE2); }
+            // надпись над точкой — только вблизи (45 м) и если её не загораживает здание; вблизи — ещё и что тут делают
+            if(md < 45 && SignVisible(m.id, Mk(p.x, p.y, p.z + 3.2f))) { game::Vec sg = p; sg.z += 3.2f; ui::Sign(sg, m.sign, md < 15 ? m.hint : "", md < 25 ? 0xF2C14E : 0xD8DCE2); }
             bool in = m.inCar ? Is(0x00FE, { Ai(pc), Af(p.x), Af(p.y), Af(p.z), Af(3.5f), Af(3.5f), Af(2.5f), Ai(1) })   // LOCATE_CHAR_ANY_MEANS_3D (рисует круг)
                               : (!inCar && Is(0x00FF, { Ai(pc), Af(p.x), Af(p.y), Af(p.z), Af(2.0f), Af(2.0f), Af(2.0f), Ai(1) }));   // LOCATE_CHAR_ON_FOOT_3D
             if(in) now = m.id;
