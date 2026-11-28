@@ -29,6 +29,9 @@ namespace talk
 {
 namespace
 {
+    // С кем нельзя говорить: люди сюжетных миссий игры (сломается сценарий). В режиме S.W.A.T. сюжетных миссий нет —
+    // говорить можно со всеми: свои на базе, подмога, задержанные, кто угодно. Копии людей хоста у друга — тоже можно.
+    bool Locked(uintptr_t p) { return game::IsScriptPed(p) && !CoopCopy(p) && !squad::ModeOn(); }
     // ---- разговор ----
     bool g_memberAct = false;
     double g_nextWarm = 0, g_lastTalkReq = -1000;   // прогрев кэша правил педов
@@ -335,7 +338,7 @@ namespace
     // Не трогаем, если пед занят своим (идёт за CJ, бежит, дерётся, целится), сидит в машине или он из миссии.
     bool CanPose(uintptr_t ped)
     {
-        if(!ped || !game::Alive(ped) || game::Vehicle(ped) || game::IsScriptPed(ped)) return false;
+        if(!ped || !game::Alive(ped) || game::Vehicle(ped) || Locked(ped)) return false;
         if(game::FightTarget(ped)) return false;                               // дерётся / целится — позы поверх драки ломали анимацию
         int at = game::ActiveTaskType(ped);
         return at == -1 || at == 203 || at == 912 || at == 401 || at == 920;   // нет задачи / стоит / гуляет / анимация / поворот
@@ -755,11 +758,11 @@ namespace
         float h = game::Heading(pl);
         float fx = -sinf(h), fy = cosf(h);
         uintptr_t target = game::PlayerTarget();
-        if(target && target != game::Player2() && game::Alive(target) && (!game::IsScriptPed(target) || CoopCopy(target) || squad::CanTalk(target)) && game::Dist(game::Pos(target), me) < 15) return target;
+        if(target && target != game::Player2() && game::Alive(target) && !Locked(target) && game::Dist(game::Pos(target), me) < 15) return target;
         uintptr_t best = 0; float bestScore = 1e9f;
         game::ForEachPed([&](uintptr_t p) {
             if(p == pl || p == game::Player2() || game::IsPlayer(p) || !game::Alive(p)) return;
-            if(game::IsScriptPed(p) && !CoopCopy(p) && !squad::CanTalk(p)) return;   // педы миссий — не трогаем (сломается сценарий); копии хоста у друга и сотрудники базы S.W.A.T. — можно
+            if(Locked(p)) return;   // педы миссий — не трогаем (сломается сценарий); копии хоста у друга и сотрудники базы S.W.A.T. — можно
             game::Vec v = game::Pos(p);
             float d = game::Dist(v, me);
             if(d > 8.0f) return;
@@ -794,7 +797,7 @@ namespace
         struct N { uintptr_t p; float score; };
         std::vector<N> near;
         game::ForEachPed([&](uintptr_t p) {
-            if(p == mainPed || game::IsPlayer(p) || !game::Alive(p) || game::Vehicle(p) || game::IsScriptPed(p)) return;
+            if(p == mainPed || game::IsPlayer(p) || !game::Alive(p) || game::Vehicle(p) || Locked(p)) return;
             if(game::FightTarget(p)) return;                         // дерётся / целится (напал на CJ, вступился) — не «слушатель»
             float d = game::Dist(game::Pos(p), at); if(d > 14.0f) return;
             if(world::Character* ex = world::FindByPed(p))
@@ -906,7 +909,7 @@ void EnsureVoice(Character& c, const std::vector<std::string>& avoid)
 // вернулся к своим делам. Идти за CJ (936) оставляем — если согласился пойти. Педов в машинах не трогаем.
 static void ReleaseTask(uintptr_t ped)
 {
-    if(!ped || game::Vehicle(ped) || game::IsScriptPed(ped)) return;
+    if(!ped || game::Vehicle(ped) || Locked(ped)) return;
     int t = game::ActiveTaskType(ped);
     if(t == 203 || t == 401 || t == 920 || t == 933 || t == 1600) game::TaskWander(ped);
 }
@@ -1215,7 +1218,7 @@ std::string ExecutePhysical(Character* c, uintptr_t ped, int who, const std::str
     uintptr_t pl = game::Player();
     if(who == world::WHO_FRIEND && coopnet::GetRole() == coopnet::HOST && game::Player2()) pl = game::Player2();   // действие для друга — у хоста его CJ второй
     bool phone = g_c.active && g_c.phone && c && g_c.charId == c->id;
-    auto needPed = [&]() { return ped && !phone && game::Alive(ped) && !game::Vehicle(ped) && !game::IsScriptPed(ped); };   // водителю нельзя: сломаем езду
+    auto needPed = [&]() { return ped && !phone && game::Alive(ped) && !game::Vehicle(ped) && !Locked(ped); };   // водителю нельзя: сломаем езду
 
     // У друга собеседник — копия педа хоста: телом им управляет хост, поэтому действие отправляем хосту,
     // он найдёт настоящего педа (та же модель, рядом с этим местом) и выполнит его против CJ друга.
@@ -1229,7 +1232,7 @@ std::string ExecutePhysical(Character* c, uintptr_t ped, int who, const std::str
     if(n == "end_conversation") { g_c.endAfterSpeech = true; return "ок"; }
     // Низкоуровневые действия (не инструменты ИИ): их шлёт телефон друга для копии (полиция, звонок)
     {
-        bool okPed = ped && game::Alive(ped) && !game::Vehicle(ped) && !game::IsScriptPed(ped);
+        bool okPed = ped && game::Alive(ped) && !game::Vehicle(ped) && !Locked(ped);
         if(n == "goto_player") { if(!okPed) return "нет"; return game::TaskGoTo(ped, game::Pos(pl), in["run"].b() ? 6 : 4, (float)in["r"].num(1.2)) ? "ок" : "нет"; }
         if(n == "aim_player")  { if(!okPed) return "нет"; return game::TaskAimAt(ped, pl, in["ms"].i(3000)) ? "ок" : "нет"; }
         if(n == "anim")        { if(!okPed) return "нет"; return game::TaskAnim(ped, in["anim"].str().c_str(), in["block"].str().c_str(), in["loop"].b(), in["ms"].i(0), in["hold"].b()) ? "ок" : "нет"; }
@@ -1237,7 +1240,7 @@ std::string ExecutePhysical(Character* c, uintptr_t ped, int who, const std::str
         if(n == "wander")      { if(!okPed) return "нет"; game::TaskWander(ped); return "ок"; }
         if(n == "weapon")      { if(!okPed) return "нет"; int w = in["w"].i(); if(w) game::GiveWeapon(ped, w, in["ammo"].i(30)); game::SetCurrentWeapon(ped, w); return "ок"; }
     }
-    if(n == "face") { if(!ped || game::Vehicle(ped) || game::IsScriptPed(ped) || !game::Alive(ped)) return "нет"; return game::TaskTurnTo(ped, pl) ? "ок" : "не вышло"; }   // не инструмент ИИ: начало разговора
+    if(n == "face") { if(!ped || game::Vehicle(ped) || Locked(ped) || !game::Alive(ped)) return "нет"; return game::TaskTurnTo(ped, pl) ? "ок" : "не вышло"; }   // не инструмент ИИ: начало разговора
     if(n == "gesture")
     {
         if(!needPed()) return "ты не рядом";
@@ -1266,7 +1269,7 @@ std::string ExecutePhysical(Character* c, uintptr_t ped, int who, const std::str
             }
         return "нет такого жеста";
     }
-    if(n == "move" && ped && !phone && game::Alive(ped) && game::Vehicle(ped) && !game::IsScriptPed(ped))
+    if(n == "move" && ped && !phone && game::Alive(ped) && game::Vehicle(ped) && !Locked(ped))
     {   // пед в машине: выйти (и, если звали, потом пойти за CJ); уйти/убежать — просто уехать (машина продолжит ехать)
         const std::string& m = in["mode"].str();
         if(m == "get_out" || m == "follow_player" || m == "come_closer" || m == "get_in")
@@ -1584,7 +1587,7 @@ void EndFriendConversation()
 {
     if(!g_fc.active) return;
     TRACE("РАЗГОВОР", "разговор друга с #%d закончен", g_fc.charId);
-    auto release = [](uintptr_t p) { if(p && !game::Vehicle(p) && !game::IsScriptPed(p)) { int t = game::ActiveTaskType(p); if(t == 203 || t == 401 || t == 920 || t == 933) game::TaskWander(p); } };
+    auto release = [](uintptr_t p) { if(p && !game::Vehicle(p) && !Locked(p)) { int t = game::ActiveTaskType(p); if(t == 203 || t == 401 || t == 920 || t == 933) game::TaskWander(p); } };
     if(Character* c = world::Find(g_fc.charId)) if(!(g_c.active && g_c.charId == c->id)) release(world::PedOf(*c));
     for(int id : g_fc.group) if(Character* m = world::Find(id)) release(world::PedOf(*m));
     g_fc = Conv();
@@ -1772,7 +1775,7 @@ static void FollowersFrame(double now)
         else if(now - f.since > 1800) why = "прошло полчаса";
         if(why) { TRACE("СПУТНИК", "#%d больше не идёт: %s", it->first, why); it = g_followers.erase(it); continue; }
         ++it;
-        if(game::IsScriptPed(ped) || crew::Defending(ped) || now < f.nextAct) continue;
+        if(Locked(ped) || crew::Defending(ped) || now < f.nextAct) continue;
         int st = game::SimplestTaskType(ped), at = game::ActiveTaskType(ped);
         if(st >= 1000 && st < 1100) continue;                          // дерётся — не мешаем
         uintptr_t tv = game::Vehicle(tgt), pv = game::Vehicle(ped);
