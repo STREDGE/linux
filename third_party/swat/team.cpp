@@ -915,8 +915,8 @@ public:
                 break;
             }
             case P_TALK:
+                DoFormation(4, 3.0f);                       // доклад/«чисто» — на ходу, рядом с Артёмом (раньше стояли на точке прошлой тактики)
                 TalkProgram((int)ti->a);
-                for(auto* x : al) if(x->in.kind == I_IDLE) { Intent in; in.kind = I_FOLLOW; in.target = leader; in.p = Mk(x->ref % 2 ? 1.5f : -1.5f, 2.5f, 0); x->in = in; }
                 break;
             default:
                 DefenseProgram(*ti, tgt, tp);
@@ -1276,7 +1276,9 @@ public:
                 // свободное место пассажира (не занятое тем, кто уже идёт на него)
                 int seat = -1, maxp = VehMaxPassengers(v);
                 for(int s = 0; s < maxp; ++s) if(!VehPassenger(v, s)) { bool taken = false; for(auto& o : u) if(&o != &x && o.task == T_ENTER_PASS && o.taskTarget == in.car && (int)o.taskP.x == s && !Ago(o.taskAt, 11000)) taken = true; if(!taken) { seat = s; break; } }
-                if(seat < 0)
+                uintptr_t ownv = x.convoyCar ? Veh(x.convoyCar) : 0;
+                bool inOwn = in.seat != -2 && ownv && pv == ownv && VehHealth(ownv) >= 300;   // уже в своей машине колонны — так и едем
+                if(seat < 0 || inOwn)
                 {
                     if(in.seat == -2) { x.doing = "нет места"; Follow(x, leader ? leader : x.ref, 2, 3); break; }   // своя машина тоже полна
                     // мест у Артёма нет — своя машина рядом: один за руль и колонной за Артёмом, остальные к нему
@@ -1293,7 +1295,10 @@ public:
                         }
                     }
                     if(!x.convoyCar) { x.doing = "нет места — ждёт"; Follow(x, leader ? leader : x.ref, 2, 3); break; }
-                    Unit* drv = nullptr; for(auto& o : u) if(!o.dead && o.convoyCar == x.convoyCar) { drv = &o; break; }
+                    Unit* drv = nullptr;                    // за рулём — тот, кто уже ведёт эту машину, иначе первый приписанный
+                    { uintptr_t cv = Veh(x.convoyCar); uintptr_t dp = cv ? VehDriver(cv) : 0;
+                      for(auto& o : u) if(!o.dead && o.convoyCar == x.convoyCar && dp && Ped(o.ref) == dp) { drv = &o; break; }
+                      if(!drv) for(auto& o : u) if(!o.dead && o.convoyCar == x.convoyCar) { drv = &o; break; } }
                     Intent e; e.target = in.target;
                     if(drv == &x) { e.kind = I_DRIVE; e.car = x.convoyCar; e.mode = drv::D_CONVOY; e.target = in.car; e.dist = 12.0f; e.p = Pos(v); }
                     else { e.kind = I_IN_CAR; e.car = x.convoyCar; e.seat = -2; }
@@ -1509,11 +1514,14 @@ public:
         int want = 0;
         Threat* top = TopThreat();
         bool fleeing = top && !top->shooting && Speed(Ped(top->ref)) > 4.0f && !top->inCar;
-        if(wounded && !threats.empty()) want = 24;
-        else if(top && top->surrender) want = 56;
+        uintptr_t lv = lp ? PedVehicle(lp) : 0;
+        bool artemDriving = lv && VehDriver(lv) == lp && Speed(lv) > 2.0f;   // Артём уезжает — все к нему, бой из окна (иначе «огонь» ↔ «поводок» по кругу)
+        if(top && top->surrender) want = 56;
+        else if(artemDriving) want = 15;
+        else if(wounded && !threats.empty()) want = 24;
         else if(fleeing && starsFn && starsFn(top->ref) > 0) want = 67;
         else if(!threats.empty()) want = Ago(lastContact, 1500) && !inCombat ? 16 : 17;
-        else if(lp && PedVehicle(lp)) want = 124;
+        else if(lp && PedVehicle(lp)) want = VehDriver(PedVehicle(lp)) == lp ? 15 : 124;   // сам за рулём — к нему; пассажир — везём
         else want = 4;
         if(defender()) want = threats.empty() ? (defStage ? 153 : 155) : 144;
         if(want != ord.tactic && (ord.tactic == 0 || Ago(ordAt, 2500)))
@@ -1565,7 +1573,48 @@ public:
         if(lastTargetRef && !RefAlive(lastTargetRef) && lastKnownAt) { Emit("target_down", "цель нейтрализована", lastTargetRef); lastTargetRef = 0; }
         else if(lastTargetRef && lastKnownAt && Ago(lastKnownAt, 10000) && !ThreatOf(lastTargetRef)) { Emit("lost", "цель ушла"); lastTargetRef = 0; }
         if(autoOn) Rules();
+        Leash();
         Program();
+    }
+    // «Поводок»: без явного приказа Артёма «стоять / держать / ждать» отряд всегда возвращается к нему.
+    // Лог 0.5.1: после «периметра», «доклада», «отвези меня» бойцы оставались на месте (или выходили из машины),
+    // а Артём уезжал — отряд оказывался в 200 м и «тупил».
+    static bool StayTactic(int t)
+    {
+        switch(t) { case 37: case 122: case 115: case 116: case 125: case 139: case 101: case 112: case 126: case 119: case 96: case 98:
+                    case 42: case 43: case 45: case 50: case 133: case 118: case 120: case 140: case 123: case 88: return true; }
+        return false;
+    }
+    static bool CarTactic(const TacticInfo* ti)
+    {
+        if(!ti) return false;
+        switch(ti->prog) { case P_PURSUE: case P_INTERCEPT_CAR: case P_PIT: case P_BOX: case P_ROADBLOCK: case P_FELONY_STOP: case P_PULL_DRIVER:
+                           case P_RECOVER_CAR: case P_SHORTCUT: case P_EVADE_RAM: case P_CONVOY: case P_BLOCK_EXIT: case P_EVAC: case P_MOTO_SCOUT:
+                           case P_SWAP_DRIVER: case P_DEPLOY: case P_DRIVE_ME: case P_WAIT_CAR: case P_BRING_CAR: return true; default: return false; }
+    }
+    uint32_t leashAt = 0;
+    void Leash()
+    {
+        uintptr_t lp = LeaderPed();
+        if(!lp || defender() || !Ago(leashAt, 1500)) return;
+        int t = ord.tactic;
+        if(t == 15 || t == 4 || t == 1 || t == 2 || t == 3) return;                         // и так идут с Артёмом
+        const TacticInfo* ti = FindTactic(t);
+        if(ord.byArtem && (StayTactic(t) || CarTactic(ti))) return;                          // приказал стоять/гнать — его приказ
+        uintptr_t lv = PedVehicle(lp);
+        bool drives = lv && VehDriver(lv) == lp;
+        const char* why = nullptr;
+        if(drives && (t == 124 || Speed(lv) > 2.0f)) why = "Артём за рулём — к нему в машину";
+        else if(!lv && !inCombat && Ago(ordAt, 8000))
+        {
+            float sum = 0; int n = 0;
+            for(auto& x : u) if(!x.dead && Ped(x.ref)) { sum += Dist(RefPos(x.ref), Pos(lp)); n++; }
+            if(n && sum / n > 35.0f) why = "Артём ушёл — за ним";
+        }
+        if(!why) return;
+        leashAt = Now();
+        Order o; o.tactic = 15; o.why = std::string("поводок: ") + why;
+        SetOrder(o);
     }
     std::string ContactText()
     {
@@ -1658,6 +1707,7 @@ void Team::Clear() { m->u.clear(); m->threats.clear(); m->events.clear(); m->pri
 bool Team::Has(int ref) const { for(auto& x : m->u) if(x.ref == ref) return true; return false; }
 int  Team::Count() const { return (int)m->u.size(); }
 void Team::SetRole(int ref, int role) { if(Unit* x = m->Find(ref)) x->role = role; }
+void Team::SetConvoyCar(int ref, int carRef) { if(Unit* x = m->Find(ref)) x->convoyCar = carRef; }
 void Team::SetLeader(int ref) { m->leader = ref; }
 void Team::SetHome(const V3& h, float r) { m->home = h; m->homeR = r; m->hasHome = true; }
 void Team::SetPosts(const std::vector<V3>& p) { m->posts = p; }

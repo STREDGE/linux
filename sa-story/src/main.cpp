@@ -21,7 +21,7 @@
 #include "story.h"
 #include "ui.h"
 
-MYMODCFG(net.sastory.mod, SA Story, 0.5.2, SA Coop Team)
+MYMODCFG(net.sastory.mod, SA Story, 0.5.3, SA Coop Team)
 
 namespace missions { void RegisterAll(); }
 namespace api { void Register(); }

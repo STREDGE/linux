@@ -105,6 +105,13 @@ namespace
     }
     void Speak(Member& m, const std::string& text)
     {
+        if(!m.ref || m.traveling || m.dead)
+        {   // его рядом нет — говорит по рации (раньше «в пути» говорили, будто стоят рядом)
+            std::string t = text.rfind("Рация", 0) == 0 ? text : "Рация: " + text;
+            talk::Say(m.name, t, false, m.charId, 1, 1, true);
+            TRACE("ОТРЯД", "%s: %s", m.name.c_str(), t.c_str());
+            return;
+        }
         world::Character* c = CharOf(m);
         talk::Say(m.name, text, false, c ? c->id : 0, 1, 1, true);
         TRACE("ОТРЯД", "%s: %s", m.name.c_str(), text.c_str());
@@ -248,7 +255,8 @@ namespace
         return s;
     }
 
-    void ApplyHead(const json::Value& v)
+    uint32_t g_autoBackAt = 0;                   // голова ответила на событие (не на приказ Артёма) — через 12 с снова правила
+    void ApplyHead(const json::Value& v, bool byArtem)
     {
         if(!g_team) return;
         // роли
@@ -283,7 +291,7 @@ namespace
         }
         int t = v["tactic"].i(0);
         if(t <= 0 || t > 140) return;
-        swat::Order o; o.tactic = t; o.why = "голова: " + v["note"].str();
+        swat::Order o; o.tactic = t; o.why = "голова: " + v["note"].str(); o.byArtem = byArtem;
         std::string tg = v["target"].str();
         if(tg.size() > 1 && tg[0] == '#') o.target = atoi(tg.c_str() + 1);
         else if(tg == "artem_target") { uintptr_t pt = swat::PlayerTarget(); o.target = pt ? swat::Ref(pt) : 0; }
@@ -300,8 +308,9 @@ namespace
         else if(pt == "helipad") { p = Place(SWAT_PLACE_HELIPAD); has = true; }
         o.point = p; o.hasPoint = has;
         g_team->Command(o);
-        // по приказу Артёма голова ведёт; без приказа правила снова включатся через минуту
+        // по приказу Артёма голова ведёт (до следующего боя/«чисто»); выбор головы по событию — на 12 с, дальше снова правила
         g_team->Auto(false);
+        g_autoBackAt = byArtem ? 0 : swat::NowMs() + 12000;
     }
 
     void AskHead(const std::string& why, const std::string& order)
@@ -332,7 +341,7 @@ namespace
             json::Value v;
             if(!res.ok || !json::Parse(res.text, v)) { TRACE("ОТРЯД", "голова: нет ответа (%s)", res.error.c_str()); return; }
             TRACE("ОТРЯД", "голова: Т%03d, цель %s, точка %s — %s", v["tactic"].i(0), v["target"].str().c_str(), v["point"].str().c_str(), v["note"].str().c_str());
-            ApplyHead(v);
+            ApplyHead(v, !orderCopy.empty());
             // короткая память разговора (последние 3 хода)
             json::Value um = json::Value::Object(); um["role"] = "user"; um["content"] = Utf8Cut(u, 900);
             json::Value am = json::Value::Object(); am["role"] = "assistant"; am["content"] = res.text;
@@ -368,26 +377,96 @@ namespace
         int best = 0; size_t bestLen = 0;
         for(auto& k : keys) { size_t l = strlen(k.w); if(Has(low, k.w) && l > bestLen) { best = k.t; bestLen = l; } }
         if(best <= 0) return best;
-        o.tactic = best; o.why = "приказ голосом";
+        o.tactic = best; o.why = "приказ голосом"; o.byArtem = true;
         if(best == 37 || best == 122) { o.point = swat::Pos(swat::Player()); o.hasPoint = true; }
         uintptr_t pt = swat::PlayerTarget(); if(pt) o.target = swat::Ref(pt);
         return best;
     }
 
     // ---------------- смерть, «в пути», появление ----------------
+    void Adopt(Member& m, int h);
     int SpawnMember(Member& m, const swat::V3& at)
     {
         if(!swat::Is(0x0248, { swat::Ai(m.model) })) { swat::Do(0x0247, { swat::Ai(m.model) }); return 0; }
         int h = swat::OutI(0x009A, { swat::Ai(6), swat::Ai(m.model), swat::Af(at.x), swat::Af(at.y), swat::Af(at.z + 0.5f), swat::Aoi() });   // CREATE_CHAR
         if(h <= 0) return 0;
         swat::Do(0x0249, { swat::Ai(m.model) });
+        Adopt(m, h);
+        return h;
+    }
+    void Adopt(Member& m, int h)
+    {
         bool any = false;
         for(int i = 0; i < 13; ++i) if(m.weapons[i] > 0 && m.ammo[i] > 0) { swat::GiveWeapon(h, m.weapons[i], m.ammo[i]); any = true; }
         if(!any) swat::GiveWeapon(h, 31, 300);
+        swat::Do(0x035F, { swat::Ai(h), swat::Ai(50) });                                 // броня
         m.ref = h;
         if(world::Character* c = world::Find(m.charId)) world::Bind(*c, swat::Ped(h));
         AttachToTeam(m);
-        return h;
+    }
+    // Артём за рулём — догоняющие приезжают на своём «Энфорсере» из-за угла позади и едут колонной
+    // (раньше ждали, пока он остановится, — «в пути 0:00» всю дорогу; потом бежали к машине, а он уезжал).
+    std::vector<int> g_convoyCars;
+    bool SpawnConvoy(std::vector<Member*>& ms)
+    {
+        uintptr_t pl = swat::Player(); uintptr_t pv = pl ? swat::PedVehicle(pl) : 0;
+        if(!pv || ms.empty()) return false;
+        const int car = 427;
+        bool ready = true;
+        if(!swat::Is(0x0248, { swat::Ai(car) })) { swat::Do(0x0247, { swat::Ai(car) }); ready = false; }
+        for(Member* m : ms) if(!swat::Is(0x0248, { swat::Ai(m->model) })) { swat::Do(0x0247, { swat::Ai(m->model) }); ready = false; }
+        if(!ready) return false;
+        swat::V3 me = swat::Pos(pl); float h = swat::EntHeading(pv);
+        swat::V3 at; float nh = 0; bool ok = false;
+        for(int i = 0; i < 10 && !ok; ++i)
+        {   // узел дороги позади Артёма, 50–150 м, не на экране, земля под ним загружена
+            swat::V3 probe = swat::Add(me, swat::Mul(swat::Dir(h + 180 + swat::Rnd(-40, 40)), swat::Rnd(60, 110)));
+            swat::V3 n; float hh = 0;
+            if(!swat::NthCarNode(probe, 1, n, hh)) continue;
+            float d = swat::Dist2(n, me);
+            if(d < 50 || d > 150) continue;
+            if(swat::OnScreen(swat::Add(n, swat::Mk(0, 0, 1.5f)), 3.0f)) continue;
+            if(fabsf(swat::GroundZ(n.x, n.y, n.z + 3) - n.z) > 2.5f) continue;
+            at = n; nh = hh; ok = true;
+        }
+        if(!ok) return false;
+        int c = swat::OutI(0x00A5, { swat::Ai(car), swat::Af(at.x), swat::Af(at.y), swat::Af(at.z + 0.5f), swat::Aoi() });   // CREATE_CAR
+        if(c <= 0) return false;
+        float toMe = swat::Heading(at, me);
+        swat::Do(0x0175, { swat::Ai(c), swat::Af(fabsf(swat::AngDiff(nh, toMe)) < 90 ? nh : nh + 180) });   // носом к Артёму
+        int seat = 0, n = 0;
+        for(size_t i = 0; i < ms.size(); ++i)
+        {
+            Member& m = *ms[i];
+            int p = i == 0 ? swat::OutI(0x0129, { swat::Ai(c), swat::Ai(6), swat::Ai(m.model), swat::Aoi() })                  // CREATE_CHAR_INSIDE_CAR (за руль)
+                           : swat::OutI(0x01C8, { swat::Ai(c), swat::Ai(6), swat::Ai(m.model), swat::Ai(seat++), swat::Aoi() });   // CREATE_CHAR_AS_PASSENGER
+            if(p <= 0) continue;
+            Adopt(m, p);
+            if(g_team) g_team->SetConvoyCar(p, c);
+            m.traveling = false; n++;
+        }
+        swat::Do(0x0249, { swat::Ai(car) });
+        for(Member* m : ms) swat::Do(0x0249, { swat::Ai(m->model) });
+        if(!n) { swat::Do(0x00A6, { swat::Ai(c) }); return false; }
+        g_convoyCars.push_back(c);
+        LOG_INFO("Отряд: догоняют на «Энфорсере» (%d чел.), %.0f м позади Артёма", n, swat::Dist2(at, me));
+        talk::Say(ms[0]->name, "Рация: Артём, мы на «Энфорсере» за тобой. Держимся колонной.", false, ms[0]->charId, 1, 1, true);
+        return true;
+    }
+    void ConvoyCarsFrame()
+    {   // машина колонны не нужна — в ней никого из отряда, Артём далеко: отдаём игре
+        uintptr_t pl = swat::Player(); if(!pl) return;
+        for(auto it = g_convoyCars.begin(); it != g_convoyCars.end();)
+        {
+            uintptr_t v = swat::Veh(*it);
+            if(!v) { it = g_convoyCars.erase(it); continue; }
+            bool ours = false;
+            uintptr_t d = swat::VehDriver(v); if(d && ByRef(game::Ref(d))) ours = true;
+            for(int s = 0; s < 8 && !ours; ++s) { uintptr_t q = swat::VehPassenger(v, s); if(q && ByRef(game::Ref(q))) ours = true; }
+            if(!ours && swat::Dist(swat::Pos(v), swat::Pos(pl)) > 60 && !swat::OnScreen(swat::Pos(v), 4.0f))
+            { swat::Do(0x01C3, { swat::Ai(*it) }); it = g_convoyCars.erase(it); continue; }   // MARK_CAR_AS_NO_LONGER_NEEDED
+            ++it;
+        }
     }
     swat::V3 AroundCorner()
     {   // появиться рядом с Артёмом вне поля зрения
@@ -460,12 +539,49 @@ namespace
             }
             if(m.traveling && Now() >= m.arriveAt && Ago(m.spawnTry, 1500))
             {
+                uintptr_t pl = swat::Player(), pv = swat::PedVehicle(pl);
+                if(pv && swat::VehDriver(pv) == pl) continue;                       // Артём за рулём — приедут колонной (ниже, все вместе)
                 m.spawnTry = Now();
-                uintptr_t pv = swat::PedVehicle(swat::Player());
-                if(pv && swat::Speed(pv) > 3.0f) continue;                            // Артём едет — появимся, когда остановится
+                if(pv && swat::Speed(pv) > 3.0f) continue;                            // везут Артёма — появимся, когда остановится
                 if(SpawnMember(m, AroundCorner())) { m.traveling = false; Speak(m, "Я на месте, Артём."); }
             }
         }
+        {   // Артём за рулём: все, кто «в пути» и уже доехал по времени, — одной машиной колонной
+            static uint32_t convoyTry = 0;
+            uintptr_t pl = swat::Player(), pv = pl ? swat::PedVehicle(pl) : 0;
+            if(pv && swat::VehDriver(pv) == pl && Ago(convoyTry, 2000))
+            {
+                std::vector<Member*> due;
+                for(auto& m : g_m) if(m.traveling && !m.dead && Now() >= m.arriveAt && due.size() < 4) due.push_back(&m);
+                if(!due.empty()) { convoyTry = Now(); SpawnConvoy(due); }
+            }
+        }
+        ConvoyCarsFrame();
+    }
+
+    // ---------------- свои не ранят своих ----------------
+    // Режим S.W.A.T.: пули, удары и машина Артёма не ранят бойцов отряда и сотрудников базы (лог 0.5.1: Томми погиб
+    // от очереди Артёма в бою). Урон считается в CPedDamageResponseCalculator::ComputeDamageResponse; калькулятор+0x00 —
+    // кто нанёс (как в SA Coop, src/game/gta.h CalcInflictor). Не зовём игру — урона нет.
+    SDECL_HOOKv(ComputeDamageH, uintptr_t calc, uintptr_t victim, uintptr_t resp, bool painAudio)
+    {
+        if(calc && victim && g_api && g_api->ModeOn())
+        {
+            uintptr_t inf = *(uintptr_t*)(calc + 0x00);
+            uintptr_t pl = swat::Player();
+            uintptr_t pv = pl ? swat::PedVehicle(pl) : 0;
+            if(inf && victim != pl && (inf == pl || (pv && inf == pv)))
+            {
+                int ref = game::Ref(victim);
+                if(ByRef(ref) || g_api->StaffIndexOf(ref) >= 0)
+                {
+                    static uint32_t lastLog = 0;
+                    if(Ago(lastLog, 3000)) { lastLog = Now(); TRACE("ОТРЯД", "попадание Артёма по своему (пед %d) — без урона", ref); }
+                    return;
+                }
+            }
+        }
+        ComputeDamageH(calc, victim, resp, painAudio);
     }
 
     // ---------------- сохранение ----------------
@@ -515,11 +631,16 @@ namespace
 void Init(void* h)
 {
     swat::Init(h);
+    if(void* cd = (void*)aml->GetSym(h, "_ZN28CPedDamageResponseCalculator21ComputeDamageResponseEP4CPedR18CPedDamageResponseb"))
+        aml->Hook(cd, (void*)HookOf_ComputeDamageH, (void**)&ComputeDamageH);
+    else LOG_INFO("Отряд: нет ComputeDamageResponse — защита своих от огня Артёма выключена");
     swat::InstallDriverHooks(h);
 }
 
 void Reset()
 {
+    for(int c : g_convoyCars) if(swat::Veh(c)) swat::Do(0x01C3, { swat::Ai(c) });
+    g_convoyCars.clear();
     if(g_team) g_team->Clear();
     g_m.clear(); g_history = json::Value::Array();
     if(g_req) { claude::Cancel(g_req); g_req = 0; }
@@ -585,7 +706,7 @@ bool OnSpeech(const std::string& text, uintptr_t talkPed)
     if(t > 0)
     {
         g_team->Command(o);
-        g_team->Auto(false);
+        g_team->Auto(false); g_autoBackAt = 0;
         Member* m = who ? who : (g_m.empty() ? nullptr : &g_m[0]);
         if(m && !claude::Available()) { static const char* ok[] = { "Так точно, Артём!", "Есть!", "Принял, Артём." }; Speak(*m, ok[Now() % 3]); }
         const swat::TacticInfo* ti = swat::FindTactic(t);
@@ -604,7 +725,7 @@ std::vector<Card> Cards()
     {
         Card c; c.name = m.name; c.role = swat::RoleName(m.role);
         c.alive = !m.dead; c.traveling = m.traveling;
-        if(m.traveling) { c.eta = (int)((m.arriveAt > Now() ? m.arriveAt - Now() : 0) / 1000); char b[32]; snprintf(b, sizeof(b), "в пути %d:%02d", c.eta / 60, c.eta % 60); c.doing = b; }
+        if(m.traveling) { c.eta = (int)((m.arriveAt > Now() ? m.arriveAt - Now() : 0) / 1000); char b[32]; snprintf(b, sizeof(b), "в пути %d:%02d", c.eta / 60, c.eta % 60); c.doing = c.eta > 0 ? std::string(b) : std::string("догоняет"); }
         else if(m.dead) c.doing = "погиб — медпункт";
         for(auto& u : units) if(u.ref == m.ref && m.ref) { c.hp = u.hp; c.armour = u.armour; if(!m.traveling && !m.dead) c.doing = u.doing; }
         r.push_back(c);
@@ -632,6 +753,7 @@ void Frame()
             if(e.kind == "clear" || e.kind == "contact") g_team->Auto(true);   // новый бой/тишина — правила, пока голова думает
         }
     }
+    if(g_autoBackAt && g_team && swat::NowMs() >= g_autoBackAt) { g_autoBackAt = 0; g_team->Auto(true); }
     if(g_askPending && !g_req && Ago(g_lastAsk, 4000)) { g_askPending = false; std::string w = g_pendingWhy, o = g_pendingOrder; g_pendingOrder.clear(); AskHead(w, o); }
     WHERE("отряд: водитель"); swat::DriverFrame();
 }

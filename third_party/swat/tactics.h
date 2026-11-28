@@ -67,6 +67,7 @@ namespace swat
         std::vector<int> holders;      // кто «держит» (handle педов)
         std::vector<int> movers;       // кто «заходит»
         std::string why;               // для лога
+        bool byArtem = false;          // приказал Артём (голосом или голова по его приказу): «стоять/держать» — не трогать поводком
     };
 
     // ---------------- исполнитель ----------------
@@ -99,6 +100,7 @@ namespace swat
         bool Has(int ref) const;
         int  Count() const;
         void SetRole(int ref, int role);
+        void SetConvoyCar(int ref, int carRef);     // своя машина бойца: мест у Артёма нет / приехал догонять — едет колонной
         void SetLeader(int ref);                    // за кем идём (Артём); 0 — нет
         void SetHome(const V3& home, float radius); // оборона: «свой» участок (база)
         void SetPosts(const std::vector<V3>& posts);// размеченные позиции обороны
