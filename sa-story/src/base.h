@@ -18,6 +18,7 @@ namespace base
     bool Live();                      // игрок рядом — база «живёт»
     bool Built();
     bool Inside(const game::Vec& p, float pad = 0);
+    bool GroundSolid(float x, float y, float z);   // под точкой загружена «твёрдость» (.col): машину ставить можно
 
     // для режима и SA Living
     int  StaffCount();

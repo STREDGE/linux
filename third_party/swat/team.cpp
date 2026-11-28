@@ -54,6 +54,7 @@ struct Unit
     uint32_t deadAt = 0, lastSay = 0, reloadAt = 0;
     int fireTarget = 0;
     int bodyChecked = 0;
+    int convoyCar = 0;                 // мест у Артёма не хватило — своя машина: едем колонной за ним
 };
 
 class TeamImpl
@@ -1269,12 +1270,46 @@ public:
                     }
                     break;
                 }
-                if(Same(x, T_ENTER_PASS, in.car, V3(), 6000)) { x.doing = "садится"; break; }
-                // свободное место пассажира
+                // Уже садится в эту машину — не перезапускать: у команды посадки свой таймер (через 8 с игра сама «подсаживает»).
+                // Раньше проверка сравнивала место с нулём — бойцу на место 1–2 команда перезапускалась каждый кадр, сесть он не мог.
+                if(x.task == T_ENTER_PASS && x.taskTarget == in.car && !Ago(x.taskAt, 11000) && Dist(RefPos(x.ref), Pos(v)) < 14) { x.doing = "садится"; break; }
+                // свободное место пассажира (не занятое тем, кто уже идёт на него)
                 int seat = -1, maxp = VehMaxPassengers(v);
-                for(int s = 0; s < maxp; ++s) if(!VehPassenger(v, s)) { bool taken = false; for(auto& o : u) if(&o != &x && o.task == T_ENTER_PASS && o.taskTarget == in.car && (int)o.taskP.x == s) taken = true; if(!taken) { seat = s; break; } }
-                if(seat < 0) { x.doing = "нет места"; Follow(x, leader ? leader : x.ref, 2, 3); break; }
-                Do(0x05CA, { Ai(x.ref), Ai(in.car), Ai(10000), Ai(seat) });                       // TASK_ENTER_CAR_AS_PASSENGER
+                for(int s = 0; s < maxp; ++s) if(!VehPassenger(v, s)) { bool taken = false; for(auto& o : u) if(&o != &x && o.task == T_ENTER_PASS && o.taskTarget == in.car && (int)o.taskP.x == s && !Ago(o.taskAt, 11000)) taken = true; if(!taken) { seat = s; break; } }
+                if(seat < 0)
+                {
+                    if(in.seat == -2) { x.doing = "нет места"; Follow(x, leader ? leader : x.ref, 2, 3); break; }   // своя машина тоже полна
+                    // мест у Артёма нет — своя машина рядом: один за руль и колонной за Артёмом, остальные к нему
+                    uintptr_t oc = x.convoyCar ? Veh(x.convoyCar) : 0;
+                    if(!oc || VehHealth(oc) < 300 || Dist(Pos(oc), RefPos(x.ref)) > 70) { x.convoyCar = 0; oc = 0; }
+                    if(!x.convoyCar)
+                    {
+                        for(auto& o : u) if(&o != &x && !o.dead && o.convoyCar && Veh(o.convoyCar) && Dist(Pos(Veh(o.convoyCar)), RefPos(x.ref)) < 60) { x.convoyCar = o.convoyCar; break; }
+                        if(!x.convoyCar)
+                        {
+                            int c = NearCar(RefPos(x.ref), 45, true);
+                            if(!c || c == in.car) c = NearCar(RefPos(x.ref), 35, false);
+                            if(c && c != in.car) x.convoyCar = c;
+                        }
+                    }
+                    if(!x.convoyCar) { x.doing = "нет места — ждёт"; Follow(x, leader ? leader : x.ref, 2, 3); break; }
+                    Unit* drv = nullptr; for(auto& o : u) if(!o.dead && o.convoyCar == x.convoyCar) { drv = &o; break; }
+                    Intent e; e.target = in.target;
+                    if(drv == &x) { e.kind = I_DRIVE; e.car = x.convoyCar; e.mode = drv::D_CONVOY; e.target = in.car; e.dist = 12.0f; e.p = Pos(v); }
+                    else { e.kind = I_IN_CAR; e.car = x.convoyCar; e.seat = -2; }
+                    Intent keep = x.in; x.in = e; Execute(x); x.in = keep;
+                    if(drv == &x) x.doing = std::string("своя машина: ") + x.doing;
+                    break;
+                }
+                float dc = Dist(RefPos(x.ref), Pos(v));
+                if(dc > 12)
+                {   // далеко — бегом к двери (посадка игры ведёт шагом и сбивается, если машина тронулась)
+                    V3 side = Offset(Pos(v), EntHeading(v), (seat % 2) ? 2.2f : -2.2f, 0);
+                    GoTo(x, side, dc > 25 ? 7 : 6);
+                    x.doing = "бежит к машине";
+                    break;
+                }
+                Do(0x05CA, { Ai(x.ref), Ai(in.car), Ai(8000), Ai(seat) });                        // TASK_ENTER_CAR_AS_PASSENGER: через 8 с — сам в машине
                 Mark(x, T_ENTER_PASS, in.car, Mk((float)seat, 0, 0)); x.doing = "садится";
                 break;
             }
@@ -1294,7 +1329,7 @@ public:
                 }
                 // ждём пассажиров (Д36): кто едет с нами, но ещё не сел
                 bool waiting = false;
-                for(auto& o : u) if(!o.dead && &o != &x && o.in.kind == I_IN_CAR && o.in.car == in.car && PedVehicle(Ped(o.ref)) != v && Dist(RefPos(o.ref), Pos(v)) < 25) waiting = true;
+                for(auto& o : u) if(!o.dead && &o != &x && ((o.in.kind == I_IN_CAR && o.in.car == in.car) || o.convoyCar == in.car) && PedVehicle(Ped(o.ref)) != v && Dist(RefPos(o.ref), Pos(v)) < 25) waiting = true;
                 uintptr_t lp = LeaderPed();
                 if(lp && ord.tactic != 98 && ord.tactic != 96 && PedVehicle(lp) != v && Dist(Pos(lp), Pos(v)) < 20 && (ord.tactic == 124 || ord.tactic == 125 || ord.tactic == 139)) waiting = true;
                 if(waiting) drv::Drive(in.car, x.ref, drv::D_WAIT, Pos(v), 0, 0, 0);
@@ -1581,7 +1616,12 @@ public:
         if(!prisoners.empty()) { snprintf(b, sizeof(b), "Задержанных: %d.\n", (int)prisoners.size()); s += b; }
         const TacticInfo* ti = FindTactic(ord.tactic);
         if(ti) { snprintf(b, sizeof(b), "Сейчас выполняем: Т%03d %s.\n", ti->id, ti->name); s += b; }
-        if(s.size() > maxLen) s.resize(maxLen);
+        if(s.size() > maxLen)
+        {   // резать по границе буквы: русская буква — 2 байта UTF-8; половинка буквы ломала JSON запроса (HTTP 400 у головы отряда)
+            s.resize(maxLen);
+            while(!s.empty() && ((unsigned char)s.back() & 0xC0) == 0x80) s.pop_back();
+            if(!s.empty() && (unsigned char)s.back() >= 0xC0) s.pop_back();
+        }
         return s;
     }
 };
@@ -1641,6 +1681,7 @@ std::vector<UnitPublic> Team::Units() const
     for(auto& x : m->u)
     {
         UnitPublic p; p.ref = x.ref; p.name = x.name; p.role = x.role; p.doing = x.doing; p.alive = !x.dead;
+        p.withLeader = x.in.kind == I_FOLLOW || ((x.in.kind == I_IN_CAR || x.in.kind == I_ENTER_CAR) && x.in.car && Ped(m->leader) && PedVehicle(Ped(m->leader)) == Veh(x.in.car));
         uintptr_t ped = Ped(x.ref); if(ped && !x.dead) { p.hp = Health(ped); p.armour = Armour(ped); p.ammo = TotalAmmo(ped); }
         r.push_back(p);
     }

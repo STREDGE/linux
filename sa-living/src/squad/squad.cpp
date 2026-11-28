@@ -35,7 +35,7 @@ namespace
         int staffIdx = -1, model = 280, role = swat::R_NONE, charId = 0;
         int ref = 0;
         bool dead = false, traveling = false, leaving = false;
-        uint32_t deadAt = 0, arriveAt = 0, spawnTry = 0;
+        uint32_t deadAt = 0, arriveAt = 0, spawnTry = 0, farSince = 0;
         std::string character;                 // характер (для головы)
         int weapons[13] = {}, ammo[13] = {};
     };
@@ -67,6 +67,13 @@ namespace
         return r;
     }
     bool Has(const std::string& low, const char* w) { return low.find(w) != std::string::npos; }
+    std::string Utf8Cut(const std::string& s, size_t n)
+    {   // обрезка по границе буквы UTF-8 (половинка русской буквы ломала JSON запроса — HTTP 400)
+        if(s.size() <= n) return s;
+        size_t k = n;
+        while(k > 0 && ((unsigned char)s[k] & 0xC0) == 0x80) --k;
+        return s.substr(0, k);
+    }
 
     bool Api()
     {
@@ -190,7 +197,7 @@ namespace
         AttachToTeam(g_m.back());
         static const char* yes[] = { "Так точно, Артём! Я с тобой.", "Наконец-то дело. Так точно, Артём!", "Есть! Так точно, Артём!" };
         Speak(g_m.back(), yes[g_m.size() % 3]);
-        LOG_INFO("Отряд: + %s (%s), всего %d", m.name.c_str(), swat::RoleName(m.role), (int)g_m.size());
+        LOG_INFO("Отряд: + %s (%s), всего %d, пед %d", m.name.c_str(), swat::RoleName(m.role), (int)g_m.size(), ref);
         return true;
     }
     void Release(Member& m, bool quiet)
@@ -227,11 +234,14 @@ namespace
             "сотрудников базы. Ты думаешь и решаешь за ВЕСЬ отряд одним ответом: выбираешь тактику из каталога (номер), цель, сторону, "
             "место, роли, реплики. Исполняет наш код: укрытия, очереди, свой водитель и пилот, — тебе не нужно описывать движения.\n"
             "Правила: профессиональный опытный спецназ, как в жизни. Приказ Артёма выполняется ВСЕГДА. Бойцы могут спорить в своём "
-            "характере (коротко), но приказ Артёма заканчивают уставным «Так точно, Артём!». В бою — короткие фразы (2–5 слов). "
+            "характере (коротко), но новый приказ принимают по-уставному — разными словами («Так точно», «Есть», «Принял», «Понял, Артём»), "
+            "не повторяя одно и то же; на вопросы и болтовню отвечают по-человечески, без устава. В бою — короткие фразы (2–5 слов). "
             "В спокойное время можно шутить. Не стрелять, если на линии мирные. Сдавшихся не трогать — задерживать. "
             "Без читов: машины и оружие — только те, что есть. Говорят по очереди — 0–2 реплики за ответ, по-русски.\n"
             "Если Артём ничего не приказал, а случилось событие — выбери разумную тактику сам (контакт — укрытия и ответный огонь, "
             "ранен свой — медик, бегущий подозреваемый — погоня/перехват, тишина — ромб вокруг Артёма). tactic=0 — оставить как есть.\n"
+            "Посадка в машину Артёма («садись», «в машину», «поехали») — тактика 15: бойцы сами садятся к нему; кому не хватило места — "
+            "берут ближайшую машину и едут колонной следом. Отставший боец добирается сам («в пути») и появляется рядом.\n"
             "Каталог тактик (номер и смысл):";
         s += swat::CatalogText();
         s += "\nРоли: ведущий (идёт первым), замыкающий (смотрит назад), стрелок (M4, одиночные, дальние цели), водитель, пилот, медик.";
@@ -324,7 +334,7 @@ namespace
             TRACE("ОТРЯД", "голова: Т%03d, цель %s, точка %s — %s", v["tactic"].i(0), v["target"].str().c_str(), v["point"].str().c_str(), v["note"].str().c_str());
             ApplyHead(v);
             // короткая память разговора (последние 3 хода)
-            json::Value um = json::Value::Object(); um["role"] = "user"; um["content"] = u.size() > 900 ? u.substr(0, 900) : u;
+            json::Value um = json::Value::Object(); um["role"] = "user"; um["content"] = Utf8Cut(u, 900);
             json::Value am = json::Value::Object(); am["role"] = "assistant"; am["content"] = res.text;
             g_history.push(um); g_history.push(am);
             while(g_history.size() > 6) g_history.arr().erase(g_history.arr().begin());
@@ -347,7 +357,8 @@ namespace
             { "отход", 22 }, { "отступ", 22 }, { "в укрыт", 16 }, { "рассредоточ", 14 }, { "не стрел", 28 }, { "прекратить огонь", 29 },
             { "задерж", 56 }, { "руки вверх", 57 }, { "арест", 56 }, { "в камеру", 64 }, { "обыщ", 60 },
             { "догон", 67 }, { "перехват", 77 }, { "отрежь", 68 }, { "пит", 78 }, { "заслон", 80 }, { "по колёсам", 83 }, { "по колесам", 83 },
-            { "в машину", 139 }, { "по машинам", 139 }, { "за руль", 124 }, { "отвези", 124 }, { "жди в машине", 125 }, { "подгони машину", 119 },
+            { "в машину", 15 }, { "по машинам", 15 }, { "садись", 15 }, { "садитесь", 15 }, { "в тачку", 15 }, { "по коням", 15 }, { "грузимся", 15 },
+            { "жди у машин", 139 }, { "за руль", 124 }, { "отвези", 124 }, { "жди в машине", 125 }, { "подгони машину", 119 },
             { "вертолёт", 126 }, { "вертолет", 126 }, { "с вертол", 126 }, { "наблюдение с воздуха", 101 }, { "на базу на вертол", 112 },
             { "подмог", 120 }, { "вызови", 120 }, { "найди", 123 }, { "ищи", 123 }, { "прочес", 123 }, { "следи", 121 },
             { "проверь машину", 117 }, { "броню", 127 }, { "принеси", 118 }, { "оружейн", 133 },
@@ -429,18 +440,29 @@ namespace
             {
                 float d = swat::Dist2(swat::RefPos(m.ref), me);
                 if(Ago(m.spawnTry, 4000)) { m.spawnTry = Now(); Remember(m); }
-                if(d > 230 && !swat::PedVehicle(swat::Ped(m.ref)))
+                bool inVeh = swat::PedVehicle(swat::Ped(m.ref)) != 0;
+                // отстал и не нагоняет 20 с (застрял за забором, машина Артёма уехала, нет места) — не бежит вечно,
+                // а «в пути»: доберётся сам и появится рядом из-за угла
+                bool withLeader = false;
+                if(g_team) for(auto& u : g_team->Units()) if(u.ref == m.ref) withLeader = u.withLeader;
+                if(withLeader && !inVeh && d > 45) { if(!m.farSince) m.farSince = Now(); }
+                else m.farSince = 0;
+                bool stuck = m.farSince && Ago(m.farSince, 20000) && !swat::OnScreen(swat::Add(swat::RefPos(m.ref), swat::Mk(0, 0, 1)), 1.5f);
+                if((d > 230 && !inVeh) || stuck)
                 {   // далеко (телефон держит в памяти только то, что рядом) — «в пути», время = дорога на машине
                     Remember(m);
                     if(g_team) g_team->Remove(m.ref);
                     swat::Do(0x009B, { swat::Ai(m.ref) });
-                    m.ref = 0; m.traveling = true; m.arriveAt = Now() + (uint32_t)(d / 15.0f * 1000.0f);
-                    LOG_INFO("Отряд: %s далеко (%.0f м) — «в пути», будет через %u с", m.name.c_str(), d, (m.arriveAt - Now()) / 1000);
+                    m.ref = 0; m.traveling = true; m.farSince = 0; m.arriveAt = Now() + (uint32_t)(std::max(6.0f, d / 15.0f) * 1000.0f);
+                    LOG_INFO("Отряд: %s %s (%.0f м) — «в пути», будет через %u с", m.name.c_str(), stuck ? "отстал и не нагоняет" : "далеко", d, (m.arriveAt - Now()) / 1000);
+                    if(stuck) talk::Say(m.name, "Рация: Артём, отстал. Догоняю своим ходом.", false, m.charId, 1, 1, true);
                 }
             }
             if(m.traveling && Now() >= m.arriveAt && Ago(m.spawnTry, 1500))
             {
                 m.spawnTry = Now();
+                uintptr_t pv = swat::PedVehicle(swat::Player());
+                if(pv && swat::Speed(pv) > 3.0f) continue;                            // Артём едет — появимся, когда остановится
                 if(SpawnMember(m, AroundCorner())) { m.traveling = false; Speak(m, "Я на месте, Артём."); }
             }
         }
@@ -508,6 +530,19 @@ void OnLoad(const std::string& key) { Reset(); g_loadPending = true; g_loadKey =
 bool ModeOn() { return Api() && g_api->ModeOn(); }
 bool Active() { return ModeOn() && !g_m.empty(); }
 bool IsMember(uintptr_t ped) { int r = game::Ref(ped); return ped && ByRef(r) != nullptr; }
+bool IsBaseStaff(uintptr_t ped)
+{
+    if(!ped || !ModeOn()) return false;
+    if(IsMember(ped)) return true;
+    return g_api->StaffIndexOf(game::Ref(ped)) >= 0;
+}
+std::string StaffNameOf(uintptr_t ped)
+{
+    if(!ped || !ModeOn()) return "";
+    if(Member* m = ByRef(game::Ref(ped))) return m->name;
+    int idx = g_api->StaffIndexOf(game::Ref(ped));
+    return idx >= 0 ? std::string(g_api->StaffName(idx)) : std::string();
+}
 bool HeadThinking() { return g_req != 0; }
 
 // Сотрудник базы S.W.A.T. или боец отряда: создан скриптом SA Story, но говорить с ним можно (иначе отряд не набрать)

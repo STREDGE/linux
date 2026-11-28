@@ -75,6 +75,7 @@ namespace swat
         int ref = 0;
         std::string name;
         int role = R_NONE;
+        bool withLeader = false;       // намерение — быть рядом с Артёмом (строй, к нему в машину, колонна); не «держать точку»
         std::string doing;             // «прикрывает», «за рулём», «перезаряжается»…
         float hp = 0, armour = 0;
         int ammo = 0;

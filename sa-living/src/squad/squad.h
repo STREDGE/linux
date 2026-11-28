@@ -19,6 +19,8 @@ namespace squad
     bool ModeOn();                                 // режим S.W.A.T. (SA Story)
     bool Active();                                 // режим и в отряде кто-то есть
     bool IsMember(uintptr_t ped);
+    bool IsBaseStaff(uintptr_t ped);               // сотрудник базы S.W.A.T. (в отряде или на базе)
+    std::string StaffNameOf(uintptr_t ped);        // имя сотрудника базы («Офицер Рейес»), пусто — не сотрудник
     // Речь игрока: talkPed — с кем сейчас разговор (0 — ни с кем / зажал кнопку для отряда).
     // true — фраза отряду (или набор/отпуск) — разговору с человеком её не отдавать.
     bool OnSpeech(const std::string& text, uintptr_t talkPed);

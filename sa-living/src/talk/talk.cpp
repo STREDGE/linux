@@ -828,6 +828,10 @@ namespace
     void StartWith(uintptr_t ped)
     {
         Character& c = world::Promote(ped);
+        {   // режим S.W.A.T.: сотрудник базы — со своим именем (случайное путало: «Ли Янг» был Рейесом)
+            std::string sn = squad::StaffNameOf(ped);
+            if(!sn.empty() && c.name != sn) { LOG_INFO("Персонаж #%d: %s → %s (сотрудник базы)", c.id, c.name.c_str(), sn.c_str()); c.name = sn; c.nick.clear(); }
+        }
         if(!c.aiProfile) life::RequestProfile(c);
         if(g_c.active && g_c.charId != c.id) EndConversation();
         if(!g_c.active || g_c.charId != c.id)
@@ -1051,8 +1055,11 @@ void PttDown()
             TRACE("РАЗГОВОР", "говоришь другу (он перед тобой) — людям не отвечаем");
             g_voiceOnly = true; return;
         }
-        if(!inTalk && squad::ListenForSquad(ped))
-        {   // режим S.W.A.T.: перед тобой никого (или боец отряда) — слушаем приказ отряду
+        bool member = squad::IsMember(ped) || (inTalk && squad::IsMember(cur));
+        if(member || (!inTalk && squad::ListenForSquad(ped)))
+        {   // режим S.W.A.T.: перед тобой никого или боец отряда — слушаем приказ отряду (обычный ИИ разговора бойцу не отвечает:
+            // раньше оба отвечали разом — «Так точно… Вылезай из машины, руки на виду!»)
+            if(member && g_c.active) EndConversation();
             g_squadCapture = true; BeginListen(); return;
         }
         if(!ped)
@@ -1727,6 +1734,7 @@ static void HitFrameFor(Conv& cv, HitState& hs, uintptr_t speaker)
             bool byMe = fresh && by && (by == pl || (game::Vehicle(pl) && by == game::Vehicle(pl)));
             bool byP2 = fresh && by && p2 && (by == p2 || (game::Vehicle(p2) && by == game::Vehicle(p2)));
             double tnow = Now();
+            if((byMe || byP2) && squad::IsBaseStaff(p)) { hs.seen[id] = hp; continue; }   // свой (S.W.A.T.): толкнул машиной — не повод целиться в командира
             if((byMe || byP2) && tnow >= hs.cool[id])                           // одна реакция на серию ударов (раньше — сотни за секунду)
             {
                 hs.cool[id] = tnow + 4.0;

@@ -156,10 +156,12 @@ namespace
         g_objs.push_back({ h, p.model, p.what });
         return h;
     }
+    void ReleaseCollision();
     void DeleteObjs()
     {
         for(auto& o : g_objs) if(Is(0x03CA, { Ai(o.handle) })) Do(0x0108, { Ai(o.handle) }); // DOES_OBJECT_EXIST / DELETE_OBJECT
         g_objs.clear(); g_gate[0] = g_gate[1] = 0; g_gateOpen = 0; g_builtLook = -1;
+        ReleaseCollision();
         g_lift = 0; g_liftGate = 0; g_liftGateOpen = -1; g_liftDir = 0; if(g_liftRider) { Do(0x01B4, { Ai(0), Ai(1) }); g_liftRider = false; }
     }
 
@@ -243,9 +245,102 @@ namespace
         if(done || odd) LOG("БАЗА", "дальность прорисовки поднята до 300 м у %d моделей%s", done, odd ? " (у части поле не опознано — пропущены)" : "");
     }
 
+    // ---------------------------------------------------------------- коллизия («твёрдость»)
+    // Почему штаб был «прозрачным» (заходишь внутрь — видно только колонны), лифт — призраком (проваливаешься),
+    // а машины базы падали под землю и потом «взрывались»: «твёрдость» моделей лежит в файлах .col, и игра держит
+    // в памяти только файлы того района, где стоит игрок (район файла — где его модели стоят на карте). Модели базы
+    // родом из Лас-Вентураса, пустыни, деревни — их .col в порту не загружен: модель видно, но она не твёрдая.
+    // Машины ставились, пока игрок ещё летел (300+ м) — не была загружена даже земля порта.
+    // По коду игры (CColStore::LoadCollision): файл со счётчиком ColDef+0x26 ≥ 1 загружается и не выгружается.
+    // CColStore::AddRef(слот) — «файл нужен». Держим файлы моделей базы и земли под ней, пока база стоит.
+    struct CVec3 { float x, y, z; };
+    typedef void (*ColRef_t)(int);
+    typedef uint8_t* (*ColBox_t)(int);
+    typedef bool (*ColLoaded_t)(const CVec3&, int);
+    ColRef_t ColAddRef = nullptr, ColRemoveRef = nullptr; ColBox_t ColBox = nullptr; ColLoaded_t ColLoadedAt = nullptr;
+    constexpr uintptr_t kModelColOff = 0x30, kColSlotOff = 0x28, kColDefRefs = 0x26, kColDefLoaded = 0x28;   // из CEntity::GetColModel и LoadCollisionFileFirstTime
+    std::vector<int> g_colHeld; bool g_colOurs[256] = {}; bool g_colReported = false; uint32_t g_colAt = 0, g_colCheck = 0;
+    int ColSlotOf(int model)
+    {
+        if(!g_modelInfoPtrs || model <= 0 || model >= 20000) return 0;
+        uintptr_t mi = ((uintptr_t*)g_modelInfoPtrs)[model]; if(!mi) return 0;
+        uintptr_t col = Fld<uintptr_t>(mi, kModelColOff); if(!col || (col & 3)) return 0;
+        return Fld<uint8_t>(col, kColSlotOff);
+    }
+    bool ColLoaded(int slot) { uint8_t* e = ColBox ? ColBox(slot) : nullptr; return e && e[kColDefLoaded]; }
+    void ColEnsure()
+    {   // счётчик ≥ 1 у каждого нашего файла (после загрузки сохранения игра могла его сбросить — проверяем, а не считаем)
+        for(int s : g_colHeld)
+        {
+            uint8_t* e = ColBox(s); if(!e) continue;
+            if(*(int16_t*)(e + kColDefRefs) < 1) { ColAddRef(s); g_colOurs[s] = true; }
+        }
+    }
+    void HoldCollision()
+    {
+        if(!ColAddRef || !ColRemoveRef || !ColBox || !g_colHeld.empty()) return;
+        std::vector<int> slots; std::string list;
+        auto add = [&](int s, const char* why) {
+            if(s <= 0 || s >= 255 || std::find(slots.begin(), slots.end(), s) != slots.end() || !ColBox(s)) return;
+            slots.push_back(s); char b[48]; snprintf(b, sizeof(b), "%s%d(%s)", list.empty() ? "" : " ", s, why); list += b;
+        };
+        for(auto& p : layout::kPieces) add(ColSlotOf(p.model), "модель");
+        add(ColSlotOf(layout::kLiftModel), "лифт");
+        if(layout::kLiftGateModel) add(ColSlotOf(layout::kLiftGateModel), "барьер");
+        // земля и причалы под базой: файлы, чей район накрывает базу (+80 м — подъезды, место машин и вертолёта)
+        game::Vec c = W(0, 0);
+        for(int i = 1; i < 255; ++i)
+        {
+            uint8_t* e = ColBox(i); if(!e) continue;
+            const float* r = (const float*)e;
+            float x0 = std::min(r[0], r[2]), x1 = std::max(r[0], r[2]), y0 = std::min(r[1], r[3]), y1 = std::max(r[1], r[3]);
+            if(x1 - x0 > 6000 || y1 - y0 > 6000) continue;                                    // «весь мир» — не район
+            if(c.x > x0 - 80 && c.x < x1 + 80 && c.y > y0 - 80 && c.y < y1 + 80) add(i, "земля");
+        }
+        g_colHeld = slots;
+        ColEnsure();
+        g_colReported = false; g_colAt = Now();
+        LOG("БАЗА", "коллизия: держу %d файлов .col — %s", (int)slots.size(), list.c_str());
+    }
+    void ReleaseCollision()
+    {
+        for(int s : g_colHeld)
+        {
+            uint8_t* e = ColBox ? ColBox(s) : nullptr;
+            if(e && g_colOurs[s] && *(int16_t*)(e + kColDefRefs) >= 1) ColRemoveRef(s);
+            g_colOurs[s] = false;
+        }
+        if(!g_colHeld.empty()) LOG("БАЗА", "коллизия: файлы .col базы отпущены (%d)", (int)g_colHeld.size());
+        g_colHeld.clear();
+    }
+    void CollisionFrame()
+    {
+        if(g_colHeld.empty() || !Ago(g_colCheck, 1000)) return;
+        g_colCheck = Now();
+        ColEnsure();
+        if(g_colReported) return;
+        int n = 0; std::string miss;
+        for(int s : g_colHeld) { if(ColLoaded(s)) n++; else { char b[8]; snprintf(b, sizeof(b), " %d", s); miss += b; } }
+        if(n == (int)g_colHeld.size()) { g_colReported = true; LOG("БАЗА", "коллизия базы загружена: %d/%d файлов — здания и лифт твёрдые", n, n); }
+        else if(Ago(g_colAt, 15000)) { g_colReported = true; LOG("БАЗА", "ВНИМАНИЕ: коллизия загружена не вся: %d/%d, нет:%s", n, (int)g_colHeld.size(), miss.c_str()); }
+    }
+    bool ColReady()
+    {   // все наши файлы .col в памяти; если какой-то не грузится 15 с — не держим базу пустой (машины проверят землю сами)
+        for(int s : g_colHeld) if(!ColLoaded(s)) return Ago(g_colAt, 15000);
+        return true;
+    }
+    // Можно ли ставить машину: под точкой загружена «твёрдость» (иначе машина проваливается сквозь землю)
+    bool GroundReady(const game::Vec& p)
+    {
+        if(!ColLoadedAt) return true;
+        CVec3 v = { p.x, p.y, p.z };
+        return ColLoadedAt(v, -1);
+    }
+
     bool Build()
     {
         CleanStale();
+        HoldCollision();                                                                     // «твёрдость» моделей базы и земли под ней
         int look = story::GetInt("look", 1);
         std::vector<int> models;
         for(auto& p : layout::kPieces) if((p.look < 0 || p.look == look) && std::find(models.begin(), models.end(), p.model) == models.end()) models.push_back(p.model);
@@ -329,6 +424,7 @@ namespace
             if(c.bannedUntil && !Ago(c.bannedUntil - 300000, 300000)) continue;
             if(!LoadModels({ c.model })) continue;
             game::Vec p = W(c.u, c.v, 0.6f);
+            if(!ColReady() || !GroundReady(p)) continue;                                       // земля ещё не твёрдая — машина провалится (так они «взрывались»)
             if(!SpotFree(p, 4.5f)) continue;                                                  // место занято (остов/чужая) — не ставим сверху
             int h = OutI(0x00A5, { Ai(c.model), Af(p.x), Af(p.y), Af(p.z), Aoi() });          // CREATE_CAR
             if(h <= 0) continue;
@@ -359,6 +455,7 @@ namespace
             if(!far && hh.goneAt) continue;
             if(!LoadModels({ hh.model })) continue;
             game::Vec p = W(hh.u, hh.v); p.z = layout::kRoofZ + 1.2f;
+            if(!ColReady() || !GroundReady(p)) continue;                                       // крыша штаба ещё не твёрдая
             if(!SpotFree(p, 6.0f)) continue;
             int h = OutI(0x00A5, { Ai(hh.model), Af(p.x), Af(p.y), Af(p.z), Aoi() });
             if(h <= 0) continue;
@@ -379,6 +476,13 @@ namespace
         bool want = false;
         uintptr_t pl = Player();
         if(pl && Dist(Pos(pl), gate) < 16.0f) want = true;                                     // герой
+        if(!want)
+            for(auto& s : g_staff)                                                             // бойцы отряда Артёма (взяты с базы) — иначе
+            {                                                                                  // ворота закрывались перед ними и они застревали
+                if(!s.released || s.ref <= 0) continue;
+                uintptr_t sp = Ped(s.ref);
+                if(sp && PedAlive(sp) && Dist(Pos(sp), gate) < 14.0f) { want = true; break; }
+            }
         if(!want && !g_alarm)
             ForEachVehicle([&](uintptr_t v) {                                                  // служебная машина / подмога
                 if(want) return;
@@ -503,6 +607,7 @@ namespace
     }
     void SpawnStaff(Staff& s)
     {
+        if(!ColReady()) return;                                                               // земля/здания ещё не твёрдые
         if(!LoadModels({ s.model })) return;
         game::Vec p = W(s.u, s.v, 0.5f);
         int h = OutI(0x009A, { Ai(6), Ai(s.model), Af(p.x), Af(p.y), Af(p.z), Aoi() });      // CREATE_CHAR (тип: полиция)
@@ -1039,6 +1144,11 @@ bool Init(void* h)
     g_objPoolSym = aml->GetSym(h, "_ZN6CPools14ms_pObjectPoolE");
     g_modelInfoPtrs = aml->GetSym(h, "_ZN10CModelInfo16ms_modelInfoPtrsE");
     g_vehPoolSym = aml->GetSym(h, "_ZN6CPools15ms_pVehiclePoolE");
+    ColAddRef = (ColRef_t)aml->GetSym(h, "_ZN9CColStore6AddRefEi");
+    ColRemoveRef = (ColRef_t)aml->GetSym(h, "_ZN9CColStore9RemoveRefEi");
+    ColBox = (ColBox_t)aml->GetSym(h, "_ZN9CColStore14GetBoundingBoxEi");
+    ColLoadedAt = (ColLoaded_t)aml->GetSym(h, "_ZN9CColStore18HasCollisionLoadedERK7CVectori");
+    if(!ColAddRef || !ColRemoveRef || !ColBox) LOG("ОШИБКА", "нет CColStore::AddRef/RemoveRef/GetBoundingBox — коллизию базы не удержать");
     return true;
 }
 
@@ -1101,6 +1211,7 @@ void Frame()
             { layout::kArtyomU, layout::kArtyomV, 35 }, { layout::kOwnGarageU, layout::kOwnGarageV, 55 } };
         for(auto& b : B) { game::Vec w = W(b.u, b.v); int h = OutI(0x04CE, { Af(w.x), Af(w.y), Af(w.z), Ai(b.sprite), Aoi() }); if(h > 0) g_blips.push_back(h); }
     }
+    WHERE("база: коллизия"); CollisionFrame();
     if(now >= g_nextCars || now + 10000 < g_nextCars) { g_nextCars = now + 1500; WHERE("база: транспорт"); KeepCars(); }
     WHERE("база: ворота"); Gate();
     IntruderLog();
@@ -1130,6 +1241,7 @@ void Frame()
 }
 
 bool Live() { return g_live; }
+bool GroundSolid(float x, float y, float z) { game::Vec v; v.x = x; v.y = y; v.z = z; return GroundReady(v); }
 bool Built() { return g_built; }
 bool Inside(const game::Vec& p, float pad)
 {
@@ -1148,6 +1260,7 @@ void ReleaseStaff(int ref)
     if(s.kind == 2) { LOG("БАЗА", "Фрэнк в отряд не идёт — всегда на базе"); return; }
     s.released = true;
     if(g_def) g_def->Remove(ref);
+    Do(0x0687, { Ai(ref) });                                                                 // CLEAR_CHAR_TASKS: старый маршрут патруля не доигрывать
     Do(0x02AB, { Ai(ref), Ai(0), Ai(0), Ai(0), Ai(0), Ai(0) });                               // в отряде — уязвим (не бессмертный)
     Do(0x0568, { Ai(ref), Ai(0) });
     LOG("БАЗА", "%s ушёл в отряд Артёма", s.name);

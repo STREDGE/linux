@@ -104,6 +104,7 @@ namespace
             float d = Dist2(n, near);
             if(d < minD * 0.7f || d > maxD * 1.4f) continue;
             if(OnScreen(Add(n, Mk(0, 0, 1)), 4.0f)) continue;
+            if(!base::GroundSolid(n.x, n.y, n.z)) continue;                                     // земля там ещё не твёрдая — машина провалится
             out = n; heading = h; return true;
         }
         return false;
@@ -138,6 +139,7 @@ namespace
         {   // скрытой точки рядом нет (например, игрок на базе: вокруг открытая площадка) — берём дорогу подальше
             V3 probe = base::Inside(layout::G(near), 10.0f) ? layout::WV(0, 110.0f) : Add(near, Mul(Dir(Rnd(0, 360)), 180.0f));
             if(!NthCarNode(probe, 1, at, h)) { LOG("РОЗЫСК", "%s: рядом нет дороги — не может проехать", KindName(kind)); return false; }
+            if(!base::GroundSolid(at.x, at.y, at.z)) { LOG("РОЗЫСК", "%s: дорога далеко, земля там не загружена — позже", KindName(kind)); return false; }
         }
         int car = OutI(0x00A5, { Ai(sq.car), Af(at.x), Af(at.y), Af(at.z + (heli ? 0 : 0.5f)), Aoi() });   // CREATE_CAR
         if(car <= 0) return false;
@@ -525,6 +527,7 @@ namespace
         {
             std::vector<int> models = { 102, 103, 104, 105, 106, 410, 412 };
             if(!LoadModels(models)) return;
+            if(!base::GroundSolid(g_call.at.x, g_call.at.y, g_call.at.z)) return;                // земля вызова ещё не твёрдая — подождать
             g_call.spawned = true;
             int n = g_call.kind == 2 ? 2 : (g_call.kind == 4 ? 4 : 1);
             int stars = g_call.kind == 3 ? 1 : (g_call.kind == 2 ? 3 : (g_call.kind == 4 ? 4 : 2));
