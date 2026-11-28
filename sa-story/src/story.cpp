@@ -19,6 +19,7 @@
 #include "log.h"
 #include "script.h"
 #include "ui.h"
+#include "raid.h"
 #include "wanted.h"
 
 namespace story
@@ -108,7 +109,7 @@ namespace
     void ResetWorld(const char* why)
     {
         engine::Abort(why);
-        base::Reset(); wanted::Reset(); demolish::Reset(); intro::Abort();
+        base::Reset(); wanted::Reset(); raid::Reset(); demolish::Reset(); intro::Abort();
         g_introSkipped = g_blockedLaunch = false; g_restartSet = false; g_dead = false; g_weatherSet = false;
     }
 
@@ -141,9 +142,9 @@ SDECL_HOOKv(MenuNewGameH)
 SDECL_HOOKb(GenericSaveH, int slot)
 {
     WHERE("сохранение игры");
-    if(g_st.on) { engine::BeforeSave(); base::BeforeSave(); wanted::BeforeSave(); }
+    if(g_st.on) { engine::BeforeSave(); base::BeforeSave(); wanted::BeforeSave(); raid::BeforeSave(); }
     bool r = GenericSaveH(slot);
-    if(g_st.on) wanted::AfterSave();
+    if(g_st.on) { wanted::AfterSave(); raid::AfterSave(); }
     if(r)
     {
         std::string key = KeyOf(g_validSaveName);

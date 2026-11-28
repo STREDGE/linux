@@ -17,6 +17,10 @@ namespace wanted
     void Delivered(int ref);            // доставлен в камеру отрядом
     void Surrendered(int ref);
     int  Custody();                     // сколько задержанных ведёт игрок/отряд
+    // Операция «Засада» (raid.cpp)
+    bool RaidUnit(int kind, float x, float y, float z);   // экипаж подмоги «из-за угла» у точки (едет за Артёмом)
+    void RaidHold(bool on);             // on — подмога не уезжает по таймеру; off — ещё ~30 с и по домам
+    bool CallActive();                  // идёт вызов из кабинета Фрэнка
     void BeforeSave();                  // снять метки людей (не в файл сохранения)
     void AfterSave();                   // поставить их обратно
 }

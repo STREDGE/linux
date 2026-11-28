@@ -14,6 +14,7 @@
 #include "demolish.h"
 #include "engine.h"
 #include "intro.h"
+#include "raid.h"
 #include "wanted.h"
 #include "game.h"
 #include "log.h"
@@ -21,7 +22,7 @@
 #include "story.h"
 #include "ui.h"
 
-MYMODCFG(net.sastory.mod, SA Story, 0.5.3, SA Coop Team)
+MYMODCFG(net.sastory.mod, SA Story, 0.5.4, SA Coop Team)
 
 namespace missions { void RegisterAll(); }
 namespace api { void Register(); }
@@ -56,6 +57,7 @@ SDECL_HOOKv(GameProcessH)
         WHERE("кадр: вступление"); intro::Frame();
         WHERE("кадр: база"); base::Frame();
         WHERE("кадр: розыск"); if(!intro::Active()) wanted::Frame();
+        WHERE("кадр: засада"); if(!intro::Active()) raid::Frame();
         WHERE("кадр: пилот"); swat::DriverFrame();
     }
     WHERE("игра (не мод)");

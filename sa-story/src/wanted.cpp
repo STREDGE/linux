@@ -58,6 +58,7 @@ namespace
     std::vector<Unit> g_units;
     std::vector<int> g_cars;
     bool g_release = false;                     // «Отпустить подмогу»
+    bool g_raidHold = false;                    // идёт операция «Засада» (raid.cpp): подмога не уезжает по 3-минутному таймеру
 
     struct Call { bool on = false; int kind = 0; int car = 0; V3 at; int blip = 0; bool spawned = false; uint32_t start = 0; std::vector<int> refs; std::string text; };
     Call g_call;
@@ -292,7 +293,7 @@ namespace
                 if(u.backup)
                 {
                     if(!u.target) u.target = ThreatNear(pp, 70);
-                    if(g_release || Ago(u.born, 180000)) { u.leaving = true; u.doneAt = Now(); u.target = 0; LeaveOrder(u); }
+                    if(g_release || (!g_raidHold && Ago(u.born, 180000))) { u.leaving = true; u.doneAt = Now(); u.target = 0; LeaveOrder(u); }
                 }
                 else if(!u.target)
                 {   // свой подозреваемый всё — помочь с другим поблизости или уехать
@@ -676,7 +677,14 @@ namespace
 }
 
 void Init() {}
-void Reset() { g_sus.clear(); g_units.clear(); g_cars.clear(); g_call = Call(); g_release = false; }
+void Reset() { g_sus.clear(); g_units.clear(); g_cars.clear(); g_call = Call(); g_release = false; g_raidHold = false; }
+bool RaidUnit(int kind, float x, float y, float z) { g_release = false; return SpawnUnit(kind, Mk(x, y, z), 0, true); }
+void RaidHold(bool on)
+{
+    g_raidHold = on;
+    if(!on) for(auto& u : g_units) if(u.backup && !u.leaving) u.born = Now() - 150000;   // операция кончилась — ещё ~30 с рядом и по домам
+}
+bool CallActive() { return g_call.on; }
 
 int Stars(int ref) { auto it = g_sus.find(ref); return it == g_sus.end() ? 0 : it->second.stars; }
 void SetStars(int ref, int stars, const char* why)
